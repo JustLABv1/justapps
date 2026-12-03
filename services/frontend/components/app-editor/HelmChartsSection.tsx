@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { EditorCard, SettingRow } from "./shared";
 
 const STATUS: Record<string, { label: string; variant: BadgeVariant }> = {
+  refreshing: { label: "Wird aktualisiert", variant: "secondary" },
   success: { label: "Aktuell", variant: "success" },
   warning: { label: "Mit Hinweisen", variant: "warning" },
   error: { label: "Fehlgeschlagen", variant: "destructive" },
@@ -68,6 +69,24 @@ export function HelmChartsSection({ appId }: { appId: string }) {
     helmApi.get(appId).then(setState).catch((error: Error) => setLoadError(error.message));
   }, [appId]);
   useEffect(load, [load]);
+
+  const refreshing = state?.charts.some((chart) => chart.lastRefreshStatus === "refreshing") ?? false;
+  useEffect(() => {
+    if (!refreshing) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await helmApi.get(appId);
+        if (!stopped) setState(next);
+      } catch {
+        // Retry transient polling failures without hiding the saved chart.
+      }
+      if (!stopped) timer = setTimeout(poll, 2000);
+    };
+    timer = setTimeout(poll, 2000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [appId, refreshing]);
 
   const run = async (key: string, action: () => Promise<HelmAppState>, success?: string) => {
     setWorking(key);
@@ -175,7 +194,7 @@ export function HelmChartsSection({ appId }: { appId: string }) {
                     Neue Version hochladen
                   </Button>
                 ) : (
-                  <Button variant="outline" size="sm" loading={working === `refresh:${chart.id}`} disabled={!!working} onClick={() => run(`refresh:${chart.id}`, () => helmApi.refresh(appId, chart.id), "Chart aktualisiert.")}>
+                  <Button variant="outline" size="sm" loading={working === `refresh:${chart.id}` || chart.lastRefreshStatus === "refreshing"} disabled={!!working || chart.lastRefreshStatus === "refreshing"} onClick={() => run(`refresh:${chart.id}`, () => helmApi.refresh(appId, chart.id), "Chart-Abgleich gestartet.")}>
                     <RefreshCw />
                     {chart.source === "git" ? "Jetzt neu packen" : "Versionen abgleichen"}
                   </Button>

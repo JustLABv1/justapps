@@ -30,7 +30,7 @@ export interface HelmChart {
   versionConstraint: string;
   includePrerelease: boolean;
   useProxy: boolean;
-  lastRefreshStatus: 'never' | 'success' | 'warning' | 'error';
+  lastRefreshStatus: 'refreshing' | 'never' | 'success' | 'warning' | 'error';
   lastRefreshError: string;
   lastRefreshWarnings: string[];
   lastRefreshedAt?: string;

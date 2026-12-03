@@ -23,10 +23,6 @@ import (
 	"github.com/uptrace/bun/driver/pgdriver"
 )
 
-// helmRefreshTimeout bounds the refresh that runs right after a chart is
-// created or changed, so the editor sees the result immediately.
-const helmRefreshTimeout = 90 * time.Second
-
 type helmChartRequest struct {
 	Source            string `json:"source"`
 	Name              string `json:"name"`
@@ -188,6 +184,10 @@ func loadAppChart(c *gin.Context, db *bun.DB, app models.Apps) (models.HelmChart
 		httperror.StatusNotFound(c, "Chart nicht gefunden", err)
 		return models.HelmChart{}, false
 	}
+	if helmcharts.ChartRefreshRunning(chart) {
+		httperror.StatusConflict(c, "Das Chart wird gerade aktualisiert; bitte warten Sie auf den Abschluss", errors.New("chart refresh in progress"))
+		return models.HelmChart{}, false
+	}
 	return chart, true
 }
 
@@ -242,7 +242,7 @@ func UploadAppHelmChart(c *gin.Context, db *bun.DB) {
 	respondHelmApp(c, db, app)
 }
 
-// CreateAppHelmChart adds a git or upstream chart and reads it once.
+// CreateAppHelmChart adds a git or upstream chart and starts its initial refresh.
 func CreateAppHelmChart(c *gin.Context, db *bun.DB) {
 	app, userID, ok := requireHelmEditorAccess(c, db)
 	if !ok {
@@ -280,7 +280,10 @@ func CreateAppHelmChart(c *gin.Context, db *bun.DB) {
 		return
 	}
 	audit.WriteAudit(c.Request.Context(), db, userID.String(), "app.helm.create", fmt.Sprintf("added %s helm chart %s for app %s (%s)", chart.Source, chart.Name, app.Name, app.ID))
-	refreshNow(c, db, chart)
+	if err := helmcharts.StartChartRefresh(c.Request.Context(), db, chart); err != nil {
+		httperror.InternalServerError(c, "Chart-Abgleich konnte nicht gestartet werden", err)
+		return
+	}
 	respondHelmApp(c, db, app)
 }
 
@@ -305,6 +308,9 @@ func UpdateAppHelmChart(c *gin.Context, db *bun.DB) {
 		return
 	}
 	chart.UpdatedAt = time.Now().UTC()
+	if chart.Source != models.HelmSourceUpload {
+		chart.LastRefreshStatus = helmcharts.StatusNever
+	}
 	sourceChanged := before.GitPath != chart.GitPath || before.UpstreamRef != chart.UpstreamRef || before.UpstreamChart != chart.UpstreamChart
 
 	err := db.RunInTx(c.Request.Context(), nil, func(ctx context.Context, tx bun.Tx) error {
@@ -316,7 +322,7 @@ func UpdateAppHelmChart(c *gin.Context, db *bun.DB) {
 		}
 		_, err := tx.NewUpdate().Model(&chart).
 			Column("name", "git_path", "upstream_ref", "upstream_chart", "upstream_username", "upstream_password_encrypted",
-				"upstream_password_nonce", "upstream_password_key_version", "version_constraint", "include_prerelease", "use_proxy", "updated_at").
+				"upstream_password_nonce", "upstream_password_key_version", "version_constraint", "include_prerelease", "use_proxy", "last_refresh_status", "updated_at").
 			WherePK().Exec(ctx)
 		return err
 	})
@@ -333,7 +339,10 @@ func UpdateAppHelmChart(c *gin.Context, db *bun.DB) {
 	}
 	audit.WriteAudit(c.Request.Context(), db, userID.String(), "app.helm.update", fmt.Sprintf("updated helm chart %s for app %s (%s)", chart.Name, app.Name, app.ID))
 	if chart.Source != models.HelmSourceUpload {
-		refreshNow(c, db, chart)
+		if err := helmcharts.StartChartRefresh(c.Request.Context(), db, chart); err != nil {
+			httperror.InternalServerError(c, "Chart-Abgleich konnte nicht gestartet werden", err)
+			return
+		}
 	}
 	respondHelmApp(c, db, app)
 }
@@ -366,7 +375,10 @@ func RefreshAppHelmChart(c *gin.Context, db *bun.DB) {
 	if !ok {
 		return
 	}
-	refreshNow(c, db, chart)
+	if err := helmcharts.StartChartRefresh(c.Request.Context(), db, chart); err != nil {
+		httperror.InternalServerError(c, "Chart-Abgleich konnte nicht gestartet werden", err)
+		return
+	}
 	respondHelmApp(c, db, app)
 }
 
@@ -391,14 +403,6 @@ func DeleteAppHelmChartVersion(c *gin.Context, db *bun.DB) {
 	}
 	audit.WriteAudit(c.Request.Context(), db, userID.String(), "app.helm.delete_version", fmt.Sprintf("deleted helm chart %s %s for app %s (%s)", chart.Name, version.Version, app.Name, app.ID))
 	respondHelmApp(c, db, app)
-}
-
-// refreshNow refreshes a chart within the request. Failures are stored on
-// the chart and shown in the editor, so they do not fail the request.
-func refreshNow(c *gin.Context, db *bun.DB, chart models.HelmChart) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), helmRefreshTimeout)
-	defer cancel()
-	_ = helmcharts.RefreshChart(ctx, db, chart)
 }
 
 // applyHelmChartRequest validates the request and copies it onto chart.
