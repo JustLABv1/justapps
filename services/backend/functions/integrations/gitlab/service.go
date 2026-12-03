@@ -15,7 +15,17 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// SyncAndPersist syncs the repository of an app, stores the result and runs
+// the registered post-sync hooks when the sync succeeded.
 func SyncAndPersist(ctx context.Context, db *bun.DB, provider ProviderRuntime, link *models.GitLabAppLink) error {
+	if err := syncAndPersist(ctx, db, provider, link); err != nil {
+		return err
+	}
+	runPostSyncHooks(ctx, db, provider, *link)
+	return nil
+}
+
+func syncAndPersist(ctx context.Context, db *bun.DB, provider ProviderRuntime, link *models.GitLabAppLink) error {
 	effectiveLink := *link
 	if strings.TrimSpace(effectiveLink.ReadmePath) == "" {
 		effectiveLink.ReadmePath = provider.DefaultReadmePath
@@ -27,16 +37,7 @@ func SyncAndPersist(ctx context.Context, db *bun.DB, provider ProviderRuntime, l
 		effectiveLink.ComposeFilePath = provider.DefaultComposeFilePath
 	}
 
-	syncer := NewSyncer(config.RepositoryProviderConf{
-		Key:                provider.Key,
-		Type:               provider.Type,
-		Label:              provider.Label,
-		BaseURL:            provider.BaseURL,
-		Token:              provider.Token,
-		Enabled:            provider.Enabled,
-		NamespaceAllowlist: provider.NamespaceAllowlist,
-		TimeoutSeconds:     provider.TimeoutSeconds,
-	})
+	syncer := NewSyncer(ProviderConfig(provider))
 	result, err := syncer.Sync(effectiveLink)
 
 	now := time.Now().UTC()

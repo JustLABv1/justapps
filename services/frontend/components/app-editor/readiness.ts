@@ -8,6 +8,7 @@ export type SectionId =
   | "documentation"
   | "deployment"
   | "repository"
+  | "helm"
   | "relations"
   | "details"
   | "banner";

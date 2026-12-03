@@ -10,6 +10,7 @@ import (
 
 	aifunc "justapps-backend/functions/ai"
 	"justapps-backend/functions/appupdates"
+	"justapps-backend/functions/helmcharts"
 	"justapps-backend/functions/httperror"
 	"justapps-backend/pkg/audit"
 	"justapps-backend/pkg/models"
@@ -395,6 +396,9 @@ func DeleteApp(c *gin.Context, db *bun.DB) {
 			return
 		}
 	}
+
+	// Chart rows go with the app (ON DELETE CASCADE); their files do not.
+	helmcharts.RemoveAppChartFiles(c.Request.Context(), db, id)
 
 	_, err = db.NewDelete().Model((*models.Apps)(nil)).Where("id = ?", id).Exec(c)
 	if err != nil {
