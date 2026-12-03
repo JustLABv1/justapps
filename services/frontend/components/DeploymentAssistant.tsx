@@ -4,8 +4,9 @@ import { CodeBlock } from "@/components/CodeBlock";
 import { Select } from "@/components/panelui/select";
 import { Tabs } from "@/components/panelui/tabs";
 import { AppConfig, DeploymentVariant } from "@/config/apps";
+import { type HelmAppState, helmApi, helmInstallCommands } from "@/lib/helm";
 import { Code2, Ship, Terminal } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface InstallStep {
   title: string;
@@ -71,8 +72,71 @@ function StepList({ steps }: { steps: InstallStep[] }) {
   );
 }
 
+/** Chart and version pickers for charts hosted in the JustApps Helm repository. */
+function HostedChartPicker({
+  helm,
+  chartName,
+  version,
+  onChartChange,
+  onVersionChange,
+}: {
+  helm: HelmAppState;
+  chartName: string;
+  version: string;
+  onChartChange: (name: string) => void;
+  onVersionChange: (version: string) => void;
+}) {
+  const chart = helm.charts.find((item) => item.name === chartName) ?? helm.charts[0];
+  const versions = chart.versions.slice(0, 50);
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+      {helm.charts.length > 1 && (
+        <Select items={helm.charts.map((item) => ({ value: item.name, label: item.name }))} value={chart.name} onValueChange={(value) => value && onChartChange(value)}>
+          <Select.Trigger aria-label="Chart" className="sm:w-56">
+            <Select.Value />
+          </Select.Trigger>
+          <Select.Content>
+            {helm.charts.map((item) => (
+              <Select.Item key={item.id} value={item.name} description={item.versions[0]?.description}>{item.name}</Select.Item>
+            ))}
+          </Select.Content>
+        </Select>
+      )}
+      <Select
+        items={versions.map((item, index) => ({ value: item.version, label: index === 0 ? `${item.version} (neueste)` : item.version }))}
+        value={version || versions[0]?.version}
+        onValueChange={(value) => value && onVersionChange(value)}
+      >
+        <Select.Trigger aria-label="Chart-Version" className="sm:w-56">
+          <Select.Value />
+        </Select.Trigger>
+        <Select.Content>
+          {versions.map((item, index) => (
+            <Select.Item key={item.version} value={item.version} description={item.appVersion ? `App-Version ${item.appVersion}` : undefined}>
+              {index === 0 ? `${item.version} (neueste)` : item.version}
+            </Select.Item>
+          ))}
+        </Select.Content>
+      </Select>
+      <span className="text-sm text-muted-foreground">
+        {chart.versions.length === 1 ? "1 Version" : `${chart.versions.length} Versionen`} im JustApps-Repository
+      </span>
+    </div>
+  );
+}
+
 export function DeploymentAssistant({ app }: { app: AppConfig }) {
   const [variantIndex, setVariantIndex] = useState<string>("base");
+  const [helm, setHelm] = useState<HelmAppState | null>(null);
+  const [chartName, setChartName] = useState("");
+  const [chartVersion, setChartVersion] = useState("");
+
+  useEffect(() => {
+    if (app.showHelm === false) return;
+    let active = true;
+    helmApi.get(app.id).then((state) => active && setHelm(state)).catch(() => undefined);
+    return () => { active = false; };
+  }, [app.id, app.showHelm]);
 
   const variants = app.deploymentVariants ?? [];
   const activeVariant: DeploymentVariant | null = variantIndex === "base" ? null : variants[Number(variantIndex)] ?? null;
@@ -80,9 +144,27 @@ export function DeploymentAssistant({ app }: { app: AppConfig }) {
   const helmValues = activeVariant?.helmValues || app.customHelmValues;
   const image = app.dockerRepo || `ghcr.io/bund/${app.id}:latest`;
 
-  const helmCommand = activeVariant?.helmCommand || app.customHelmCommand ||
+  const hostedCharts = helm?.enabled ? helm.charts.filter((chart) => chart.versions.length > 0) : [];
+  const hosted = hostedCharts.length > 0 && helm ? { ...helm, charts: hostedCharts } : null;
+  const hostedChart = hosted ? hosted.charts.find((chart) => chart.name === chartName) ?? hosted.charts[0] : null;
+  const hostedCommands = hosted && hostedChart
+    ? helmInstallCommands({
+      repoUrl: hosted.repoUrl,
+      repoName: "justapps",
+      chart: hostedChart.name,
+      release: app.id,
+      version: hostedChart.versions.some((item) => item.version === chartVersion) ? chartVersion : hostedChart.versions[0]?.version,
+      requiresAuth: hosted.requiresAuth,
+      withValues: !!helmValues,
+    })
+    : null;
+
+  // A variant's own command wins; otherwise a chart hosted in JustApps is the
+  // most accurate source, ahead of the free-text fields.
+  const helmCommand = activeVariant?.helmCommand || (hostedCommands ? `${hostedCommands.repo}\n${hostedCommands.install}` : "") || app.customHelmCommand ||
     `helm repo add bund ${app.helmRepo || "https://charts.bund.de"}
 helm install ${app.id} bund/${app.id}${helmValues ? " -f values.yaml" : ""}`;
+  const usesHostedChart = !activeVariant?.helmCommand && !!hostedCommands;
   const dockerCommand = activeVariant?.dockerCommand || app.customDockerCommand ||
     `docker pull ${image}
 docker run -d --name ${app.id} -p 8080:80 ${image}`;
@@ -157,6 +239,23 @@ docker run -d --name ${app.id} -p 8080:80 ${image}`;
         {methods.map((method) => (
           <Tabs.Content key={method.id} value={method.id} className="flex flex-col gap-5">
             <p className="text-sm text-muted-foreground">{method.note || method.hint}</p>
+            {method.id === "helm" && usesHostedChart && hosted && hostedChart && (
+              <>
+                <HostedChartPicker
+                  helm={hosted}
+                  chartName={hostedChart.name}
+                  version={chartVersion}
+                  onChartChange={(name) => { setChartName(name); setChartVersion(""); }}
+                  onVersionChange={setChartVersion}
+                />
+                {hosted.requiresAuth && (
+                  <p className="text-sm text-muted-foreground">
+                    Das Repository verlangt eine Anmeldung: Als Passwort dient ein persönliches Zugriffstoken aus{" "}
+                    <a className="underline underline-offset-2" href="/profil/tokens">Profil › Tokens</a>.
+                  </p>
+                )}
+              </>
+            )}
             <StepList
               steps={method.id === "helm" ? helmSteps(helmCommand, helmValues) : method.id === "compose" ? composeSteps(composeCommand) : dockerSteps(dockerCommand)}
             />

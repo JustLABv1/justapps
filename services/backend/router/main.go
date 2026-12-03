@@ -49,6 +49,7 @@ func StartRouter(db *bun.DB, port int, config *config.RestfulConf) *http.Server 
 		RegisterSettings(v1, db)
 		RegisterUploads(v1, db, config.DataPath)
 		RegisterMCP(v1, db)
+		RegisterHelm(v1, db)
 	}
 
 	server := &http.Server{

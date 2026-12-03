@@ -12,6 +12,7 @@ import (
 	"justapps-backend/config"
 	"justapps-backend/database"
 	"justapps-backend/functions/auth"
+	"justapps-backend/functions/helmcharts"
 	gitlabsync "justapps-backend/functions/integrations/gitlab"
 	"justapps-backend/functions/integrations/linkprober"
 	"justapps-backend/router"
@@ -79,7 +80,9 @@ func main() {
 
 	backgroundCtx, backgroundCancel := context.WithCancel(context.Background())
 	defer backgroundCancel()
+	gitlabsync.RegisterPostSyncHook(helmcharts.SyncGitCharts)
 	gitlabsync.StartScheduler(backgroundCtx, db, cfg)
+	helmcharts.StartScheduler(backgroundCtx, db)
 	linkprober.StartScheduler(backgroundCtx, db)
 	digest.StartScheduler(backgroundCtx, db, cfg)
 

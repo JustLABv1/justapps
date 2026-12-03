@@ -11,7 +11,7 @@ Each global setting has one editable location. Entity-specific controls stay on 
 | Catalog configuration | `/verwaltung/katalog/einstellungen` | Sorting, pinned entries, link probing and app detail-field definitions |
 | Appearance | `/verwaltung/plattform/gestaltung` | Brand name, logos, colors, home page, banners and footer links |
 | Catalog entities | Apps, App-Gruppen, Private Spaces | App records, collections, spaces, ownership and entity-specific access |
-| Technical integrations | Repository providers, repository sync, KI-Provider & Modelle | Technical connections, synchronization, models and knowledge indexing |
+| Technical integrations | Repository providers, repository sync, KI-Provider & Modelle, Helm-Repository | Technical connections, synchronization, models, knowledge indexing, and Helm chart hosting (public URL, upstream proxy, private-network access, upload limit, upstream refresh interval) |
 | Operations | App-Gesundheit, Aktivitätsprotokoll, Sicherung & Wiederherstellung | Health monitoring, audit and backup management |
 
 Global policy controls are not duplicated in catalog or space entity pages. Those pages link to the access workspace. Individual user grants do not override the selected global policy.

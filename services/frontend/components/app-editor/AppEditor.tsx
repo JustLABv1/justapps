@@ -16,7 +16,7 @@ import { DRAFT_STATUS, getAppStatusLabel, isDraftStatus } from "@/lib/appStatus"
 import { suggestChangelog } from "@/lib/ai";
 import { toast } from "@/lib/toast";
 import {
-  ArrowLeft, ArrowRight, BookOpen, Check, ExternalLink, FolderGit2, LayoutDashboard, Link2, Megaphone, Network, PencilLine, Rocket, Save, ScrollText, Tags, Sparkles
+  ArrowLeft, ArrowRight, BookOpen, Check, ExternalLink, FolderGit2, LayoutDashboard, Link2, Megaphone, Network, PencilLine, Rocket, Save, ScrollText, Ship, Tags, Sparkles
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,6 +25,7 @@ import { ClassificationSection } from "./ClassificationSection";
 import { BannerSection, DetailsSection } from "./DetailsSection";
 import { DeploymentSection } from "./DeploymentSection";
 import { DocumentationSection } from "./DocumentationSection";
+import { HelmChartsSection } from "./HelmChartsSection";
 import { LinksSection } from "./LinksSection";
 import { EditorSearch, EditorSearchInput, groupHits, useEditorSearch } from "./EditorSearch";
 import { EditorTips } from "./EditorTips";
@@ -57,6 +58,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "documentation", label: "Dokumentation", title: "Dokumentation", description: "Ausführliche Beschreibung, Version und Änderungen.", icon: <BookOpen />, group: "content" },
   { id: "deployment", label: "Installation", title: "Installation", description: "Anleitungen für Helm, Docker Compose und Docker.", icon: <Rocket />, group: "content" },
   { id: "repository", label: "Repository", title: "Repository", description: "Inhalte aus GitLab oder GitHub übernehmen und aktuell halten.", icon: <FolderGit2 />, group: "connections" },
+  { id: "helm", label: "Helm-Charts", title: "Helm-Charts", description: "Charts über das Helm-Repository von JustApps anbieten.", icon: <Ship />, group: "connections" },
   { id: "relations", label: "Zuordnungen", title: "Zuordnungen", description: "Verwandte Apps und Gruppen.", icon: <Network />, group: "connections" },
   { id: "details", label: "Fachliche Details", title: "Fachliche Details", description: "Von der Plattform vorgegebene Angaben.", icon: <ScrollText />, group: "more" },
   { id: "banner", label: "Hinweis", title: "Hinweis", description: "Eine Meldung oben auf der App-Seite.", icon: <Megaphone />, group: "more" },
@@ -598,6 +600,8 @@ export function AppEditor({ initialApp, existingApps }: { initialApp: AppConfig;
             onApplyDeployment={applyDeployment}
           />
         );
+      case "helm":
+        return <HelmChartsSection appId={appId} />;
       case "relations":
         return (
           <RelationsSection
