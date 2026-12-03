@@ -25,10 +25,11 @@ const (
 	maxGitChartBytes = 20 * 1024 * 1024
 	maxGitChartFiles = 1000
 
-	StatusNever   = "never"
-	StatusSuccess = "success"
-	StatusWarning = "warning"
-	StatusError   = "error"
+	StatusRefreshing = "refreshing"
+	StatusNever      = "never"
+	StatusSuccess    = "success"
+	StatusWarning    = "warning"
+	StatusError      = "error"
 )
 
 var (
@@ -74,6 +75,10 @@ func attachVersions(ctx context.Context, db bun.IDB, charts []models.HelmChart) 
 	ids := make([]uuid.UUID, len(charts))
 	byID := make(map[uuid.UUID]int, len(charts))
 	for index, chart := range charts {
+		if chart.LastRefreshStatus == StatusRefreshing && !ChartRefreshRunning(chart) {
+			chart.LastRefreshStatus = StatusError
+			chart.LastRefreshError = "Der Chart-Abgleich wurde unterbrochen oder hat sein Zeitlimit überschritten. Bitte erneut starten."
+		}
 		ids[index] = chart.ID
 		byID[chart.ID] = index
 		result[index] = ChartWithVersions{Chart: chart, Versions: []models.HelmChartVersion{}}
@@ -259,6 +264,44 @@ func UploadPackage(ctx context.Context, db *bun.DB, appID string, data []byte, a
 		return nil
 	})
 	return result, err
+}
+
+const chartRefreshTimeout = 5 * time.Minute
+
+// ChartRefreshRunning includes a short grace period for persisting the result.
+func ChartRefreshRunning(chart models.HelmChart) bool {
+	return chart.LastRefreshStatus == StatusRefreshing && time.Since(chart.UpdatedAt) < chartRefreshTimeout+10*time.Second
+}
+
+// StartChartRefresh records the pending work before returning to the client.
+// A database lease prevents duplicate refreshes across backend instances and
+// expires if the process exits before saving its result.
+func StartChartRefresh(ctx context.Context, db *bun.DB, chart models.HelmChart) error {
+	if chart.Source == models.HelmSourceUpload {
+		return nil
+	}
+	now := time.Now().UTC()
+	result, err := db.NewUpdate().Model((*models.HelmChart)(nil)).
+		Set("last_refresh_status = ?", StatusRefreshing).
+		Set("last_refresh_error = ?", "").
+		Set("updated_at = ?", now).
+		Where("id = ?", chart.ID).
+		Where("last_refresh_status <> ? OR updated_at < ?", StatusRefreshing, now.Add(-chartRefreshTimeout-10*time.Second)).Exec(ctx)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 0 {
+		return err
+	}
+	go func() {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chartRefreshTimeout)
+		defer cancel()
+		if err := RefreshChart(refreshCtx, db, chart); err != nil {
+			log.WithError(err).WithField("chart", chart.Name).Warn("Helm: background chart refresh failed")
+		}
+	}()
+	return nil
 }
 
 // RefreshChart re-reads a chart from its source: the upstream version list,
@@ -603,6 +646,9 @@ func RemoveAppChartFiles(ctx context.Context, db bun.IDB, appID string) {
 }
 
 func saveStatus(ctx context.Context, db bun.IDB, chart *models.HelmChart, warnings []string, failure error) {
+	// Persist the outcome even when the refresh has exhausted its time budget.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	now := time.Now().UTC()
 	chart.LastRefreshedAt = now
 	chart.UpdatedAt = now
@@ -695,6 +741,9 @@ func runScheduledRefreshes(ctx context.Context, db *bun.DB) {
 		return
 	}
 	for _, chart := range charts {
+		if ChartRefreshRunning(chart) {
+			continue
+		}
 		if ctx.Err() != nil {
 			return
 		}
