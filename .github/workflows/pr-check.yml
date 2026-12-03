@@ -62,12 +62,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 12.23.0
+          version: 12.25.1
           run_install: false
 
       - name: Get pnpm store directory
@@ -140,12 +140,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 12.23.0
+          version: 12.25.1
           run_install: false
 
       - name: Install dependencies
