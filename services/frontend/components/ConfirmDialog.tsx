@@ -1,7 +1,6 @@
 'use client';
 
 import { AlertDialog } from '@/components/panelui/alert-dialog';
-import { Button } from '@/components/panelui/button';
 
 interface ConfirmDialogProps {
   confirmLabel?: string;
@@ -35,9 +34,16 @@ export function ConfirmDialog({
         <AlertDialog.Description>{description}</AlertDialog.Description>
         <AlertDialog.Footer>
           <AlertDialog.Cancel disabled={isLoading}>Abbrechen</AlertDialog.Cancel>
-          <Button variant={isDanger ? 'destructive' : 'default'} loading={isLoading} onClick={() => void onConfirm()}>
+          {/* The caller closes the dialog, so the action must not close it on its own. */}
+          <AlertDialog.Action
+            loading={isLoading}
+            onClick={(event) => {
+              event.preventDefault();
+              void onConfirm();
+            }}
+          >
             {confirmLabel}
-          </Button>
+          </AlertDialog.Action>
         </AlertDialog.Footer>
       </AlertDialog.Content>
     </AlertDialog>
