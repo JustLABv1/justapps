@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -86,8 +87,13 @@ func buildHelmAppResponse(c *gin.Context, db *bun.DB, app models.Apps, canManage
 	}
 
 	repoURL := helmRepoBaseURL(c, settings)
+	registryURL, err := url.Parse(repoURL)
+	if err != nil {
+		return models.HelmAppResponse{}, fmt.Errorf("invalid Helm public URL: %w", err)
+	}
 	response := models.HelmAppResponse{
 		Enabled:      settings.Enabled,
+		OCIRepoURL:   "oci://" + registryURL.Host + "/apps/" + app.ID,
 		RepoURL:      repoURL,
 		AppRepoURL:   helmAppRepoURL(repoURL, app.ID),
 		RequiresAuth: requireAuth || app.SpaceID != nil || app.IsHidden || isDraftApp(app),
@@ -97,6 +103,15 @@ func buildHelmAppResponse(c *gin.Context, db *bun.DB, app models.Apps, canManage
 	}
 	for _, item := range charts {
 		chart := item.Chart
+		viewerID, role, authenticated := getViewerContext(c)
+		registryManage, err := registryChartManageAccess(ctx, db, chart, viewerID, role, authenticated)
+		if err != nil {
+			return models.HelmAppResponse{}, err
+		}
+		if chart.RegistrySpaceID != uuid.Nil && !registryManage {
+			continue
+		}
+
 		if chart.LastRefreshWarnings == nil {
 			chart.LastRefreshWarnings = []string{}
 		}
@@ -107,6 +122,7 @@ func buildHelmAppResponse(c *gin.Context, db *bun.DB, app models.Apps, canManage
 			chart.LastRefreshWarnings = []string{}
 		}
 		entry := models.HelmChartResponse{
+			CanManage:          canManage && registryManage,
 			HelmChart:          chart,
 			PasswordConfigured: canManage && chart.UpstreamPasswordEncrypted != "",
 			Versions:           make([]models.HelmChartVersionSummary, 0, len(item.Versions)),
@@ -117,6 +133,7 @@ func buildHelmAppResponse(c *gin.Context, db *bun.DB, app models.Apps, canManage
 				warnings = []string{}
 			}
 			entry.Versions = append(entry.Versions, models.HelmChartVersionSummary{
+				OCI:         len(version.OCIManifest) > 0,
 				Version:     version.Version,
 				AppVersion:  version.AppVersion,
 				Description: version.Description,
@@ -182,6 +199,16 @@ func loadAppChart(c *gin.Context, db *bun.DB, app models.Apps) (models.HelmChart
 	var chart models.HelmChart
 	if err := db.NewSelect().Model(&chart).Where("id = ? AND app_id = ?", chartID, app.ID).Scan(c.Request.Context()); err != nil {
 		httperror.StatusNotFound(c, "Chart nicht gefunden", err)
+		return models.HelmChart{}, false
+	}
+	viewerID, role, authenticated := getViewerContext(c)
+	allowed, err := registryChartManageAccess(c.Request.Context(), db, chart, viewerID, role, authenticated)
+	if err != nil {
+		httperror.InternalServerError(c, "Chart-Berechtigungen konnten nicht geladen werden", err)
+		return models.HelmChart{}, false
+	}
+	if !allowed {
+		httperror.Forbidden(c, "Nur Chart-Besitzer oder Space-Mitglieder dürfen dieses Chart bearbeiten", nil)
 		return models.HelmChart{}, false
 	}
 	if helmcharts.ChartRefreshRunning(chart) {
@@ -347,7 +374,7 @@ func UpdateAppHelmChart(c *gin.Context, db *bun.DB) {
 	respondHelmApp(c, db, app)
 }
 
-// DeleteAppHelmChart removes a chart with all versions.
+// DeleteAppHelmChart deletes an app-owned chart or detaches a registry chart.
 func DeleteAppHelmChart(c *gin.Context, db *bun.DB) {
 	app, userID, ok := requireHelmEditorAccess(c, db)
 	if !ok {
@@ -357,6 +384,22 @@ func DeleteAppHelmChart(c *gin.Context, db *bun.DB) {
 	if !ok {
 		return
 	}
+	if chart.OCIRepository != "" {
+		result, err := db.NewUpdate().Model(&chart).Set("app_id = NULL").Set("registry_public = false").Set("updated_at = ?", time.Now().UTC()).WherePK().Where("app_id = ?", app.ID).Exec(c.Request.Context())
+		if err != nil {
+			httperror.InternalServerError(c, "Chart-Verknüpfung konnte nicht gelöst werden", err)
+			return
+		}
+		affected, err := result.RowsAffected()
+		if err != nil || affected == 0 {
+			httperror.StatusConflict(c, "Chart-Verknüpfung wurde bereits geändert", err)
+			return
+		}
+		audit.WriteAudit(c.Request.Context(), db, userID.String(), "app.helm.unlink", fmt.Sprintf("unlinked registry chart %s from app %s", chart.ID, app.ID))
+		respondHelmApp(c, db, app)
+		return
+	}
+
 	if err := helmcharts.DeleteChart(c.Request.Context(), db, chart); err != nil {
 		httperror.InternalServerError(c, "Chart konnte nicht gelöscht werden", err)
 		return

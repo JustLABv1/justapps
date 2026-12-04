@@ -1,4 +1,10 @@
 {
   "title": "Integrations and AI",
-  "pages": ["index", "repository-sync", "gitlab-integration", "ai"]
+  "pages": [
+    "index",
+    "repository-sync",
+    "helm-charts",
+    "gitlab-integration",
+    "ai"
+  ]
 }

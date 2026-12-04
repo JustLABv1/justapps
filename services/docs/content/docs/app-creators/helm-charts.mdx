@@ -1,0 +1,373 @@
+---
+title: Helm-Charts veröffentlichen und beziehen
+description: Alle Wege für persönliche, öffentliche, Space- und App-Charts – mit OCI, klassischem Repository, CI und späterer Verknüpfung.
+---
+
+JustApps bietet zwei Zugriffswege: **OCI** für `helm push` und direkte OCI-Downloads sowie ein **klassisches Helm-Repository** für `helm repo add`. Die Chart-Verwaltung muss unter **Verwaltung → Integrationen → Helm** aktiviert sein. Die OCI-Pfade wurden mit Helm 3 und Helm 4 getestet.
+
+## Welcher Weg passt?
+
+| Fall                                                      | Push-Ziel                                        | Wer darf pushen?                                             | Wer darf herunterladen?                                      |
+| --------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| Persönliches Chart ohne App                               | `oci://host/charts`                              | Besitzer und Administratoren                                 | Zunächst nur Besitzer und Administratoren                    |
+| Öffentliches Chart ohne App                               | `oci://host/charts`, danach öffentlich freigeben | Besitzer und Administratoren                                 | Alle, sofern der Katalog keine Anmeldung verlangt            |
+| Chart eines privaten Spaces ohne App                      | `oci://host/spaces/SPACE_ID/charts`              | Akzeptierte Mitglieder, Space-Eigentümer und Administratoren | Akzeptierte Mitglieder, Space-Eigentümer und Administratoren |
+| Chart direkt für eine bestehende App                      | `oci://host/apps/APP_ID`                         | Benutzer mit Bearbeitungsrechten für die App                 | Nach den Sichtbarkeitsregeln der App                         |
+| Bestehendes Chart später mit einer App verbinden          | Weiterhin das ursprüngliche Push-Ziel            | Besitzer beziehungsweise Space-Mitglieder; Administratoren   | Nach der Verknüpfung zusätzlich nach App-Sichtbarkeit        |
+| Datei, Git-Verzeichnis oder Upstream-Quelle im App-Editor | Kein `helm push`: im Editor konfigurieren        | App-Bearbeiter                                               | Über das klassische Repository nach App-Sichtbarkeit         |
+
+**Öffentlicher Katalog statt Public-Space-ID:** Der öffentliche Bereich hat keine Space-ID. Es gibt keinen Pfad `/spaces/public`. Veröffentlichen Sie ein persönliches Chart und geben Sie es öffentlich frei, oder pushen Sie direkt zu einer bestehenden öffentlichen App. Private Space-Charts lassen sich nicht öffentlich schalten.
+
+Die globale Einstellung „Anmeldung für den App-Store erforderlich“ gilt auch für öffentliche Charts. Besitz und Download-Rechte sind getrennt: Ein öffentliches Chart darf nicht von anderen Benutzern überschrieben oder übernommen werden.
+
+## Beispiele vorbereiten
+
+Ersetzen Sie Host, App-ID und Space-ID durch Ihre eigenen Werte. Die Beispiele verwenden ein vorhandenes Verzeichnis `./demo` mit diesen Angaben in `Chart.yaml`:
+
+```yaml
+apiVersion: v2
+name: demo
+version: 1.0.0
+appVersion: "1.0.0"
+```
+
+Die Szenarien sind alternative Wege. Wiederholte Pushes derselben Version in dasselbe Repository können die unten beschriebenen Versionskonflikte auslösen.
+
+Für ein neues Beispiel können Sie das Verzeichnis mit `helm create demo` erzeugen und die Versionsangaben anpassen. `version` ist die Chart-Version; `appVersion` beschreibt die Anwendung und ersetzt keinen Chart-Versionswechsel.
+
+```bash
+REGISTRY=apps.example.com
+APP_ID=my-app
+SPACE_ID=11111111-1111-4111-8111-111111111111
+
+helm dependency build ./demo
+helm lint ./demo
+mkdir -p dist
+helm package ./demo --destination ./dist
+```
+
+Das Paket liegt anschließend unter `./dist/demo-1.0.0.tgz`. Abhängigkeiten müssen im Paket enthalten sein; JustApps weist bei fehlenden Subcharts darauf hin.
+
+## Anmeldung: interaktiv und in CI
+
+Erstellen Sie unter **Profil → API-Tokens** ein JustApps-Zugriffstoken. Beim Registry-Login ist es das Passwort; der Benutzername ist frei wählbar. Das Token bestimmt Identität und Rechte.
+
+```bash
+helm registry login "$REGISTRY" --username mein-name
+# Bei der Passwortabfrage das JustApps-Zugriffstoken eingeben.
+```
+
+Der Login erhält nur den Host und gegebenenfalls den Port, weder `https://` noch einen Repository-Pfad. Er gibt keine zusätzlichen Push-Rechte auf fremde Apps oder Spaces. Rechte werden bei jedem Zugriff erneut geprüft.
+
+Für CI stellen Sie `JUSTAPPS_TOKEN` als Secret bereit:
+
+```bash
+printf '%s' "$JUSTAPPS_TOKEN" | helm registry login "$REGISTRY" \
+  --username ci --password-stdin
+```
+
+Nach Bedarf abmelden:
+
+```bash
+helm registry logout "$REGISTRY"
+```
+
+Für öffentliche OCI-Downloads ist kein Login nötig, wenn die Katalogeinstellungen anonymen Zugriff erlauben. Bei privaten Charts oder Spaces melden Sie sich zuerst an.
+
+## Fall 1: persönliches Chart ohne App
+
+```bash
+helm push ./dist/demo-1.0.0.tgz "oci://$REGISTRY/charts"
+helm pull "oci://$REGISTRY/charts/demo" --version 1.0.0
+```
+
+Das Chart startet privat. Sie finden es unter **Profil → Helm-Charts**. Der erste erfolgreiche Push reserviert das Repository `charts/demo` für den Besitzer. Dieser persönliche Pfad ist instanzweit eindeutig, nicht je Benutzer: Ist `charts/demo` bereits vergeben, verwenden Sie einen anderen Chart-Namen oder den Namespace eines eigenen Spaces.
+
+**Wichtig:** Beim Push geben Sie den übergeordneten Pfad an. Helm ergänzt `demo` und den Versions-Tag aus dem Paket. Beim Pull gehört `demo` zur vollständigen Adresse.
+
+## Fall 2: öffentliches Chart ohne App
+
+1. Pushen Sie wie bei einem persönlichen Chart nach `oci://host/charts`.
+2. Öffnen Sie **Profil → Helm-Charts**.
+3. Aktivieren Sie für das Chart **Öffentlich abrufbar**.
+
+Die Adresse ändert sich nicht:
+
+```bash
+# Für Leser ohne gespeicherte Registry-Zugangsdaten ebenfalls möglich:
+helm pull "oci://$REGISTRY/charts/demo" --version 1.0.0
+```
+
+Der Besitzer und Administratoren behalten die Schreibrechte. Das Ausschalten von „Öffentlich abrufbar“ sperrt weitere anonyme Downloads. Bereits heruntergeladene Pakete werden dadurch nicht zurückgerufen.
+
+## Fall 3: privates Space-Chart ohne App
+
+Wählen Sie unter **Profil → Helm-Charts** den gewünschten Space, um dessen Push-Befehl zu kopieren. Eine bloße Einladung reicht nicht; die Mitgliedschaft muss akzeptiert sein.
+
+```bash
+helm push ./dist/demo-1.0.0.tgz "oci://$REGISTRY/spaces/$SPACE_ID/charts"
+helm pull "oci://$REGISTRY/spaces/$SPACE_ID/charts/demo" --version 1.0.0
+```
+
+Charts gehören hier dem Space; der hochladende Benutzer wird als Ersteller protokolliert. Andere akzeptierte Mitglieder können ebenfalls neue Versionen pushen. Derselbe Chart-Name darf in unterschiedlichen Spaces vorkommen. Die vorhandenen JustApps-Spaces sind privat; diese Charts bleiben für Mitglieder geschützt.
+
+## Fall 4: direkt zu einer bestehenden App pushen
+
+Die App muss existieren. Kopieren Sie den App-Pfad aus **App bearbeiten → Helm-Charts**; der App-Name im UI ist nicht zwingend die App-ID.
+
+```bash
+helm push ./dist/demo-1.0.0.tgz "oci://$REGISTRY/apps/$APP_ID"
+helm pull "oci://$REGISTRY/apps/$APP_ID/demo" --version 1.0.0
+```
+
+Das funktioniert sowohl für Apps im öffentlichen Katalog als auch für Apps in privaten Spaces, wenn Sie die App bearbeiten dürfen. Öffentliche, veröffentlichte Apps erlauben öffentliche Downloads, sofern der Store keine Anmeldung verlangt. Für versteckte Apps, Entwürfe und private Space-Apps gelten deren Zugriffsregeln.
+
+Direkt zur App gepushte Charts erscheinen im App-Editor und im klassischen Repository. Da dessen Chart-Namen instanzweit eindeutig sind, verwendet JustApps bei einer Namenskollision dort den Alias `<app-id>-<chart-name>`. Der OCI-Pfad behält den ursprünglichen Namen aus `Chart.yaml`. Verwenden Sie für klassische Befehle den Namen, den der App-Editor anzeigt.
+
+## Fall 5: eine App später verknüpfen oder die Verknüpfung lösen
+
+Ein persönliches oder Space-Chart kann bereits Versionen enthalten, bevor die App existiert:
+
+1. Erstellen Sie die App, sobald Sie sie benötigen.
+2. Wählen Sie **App bearbeiten → Helm-Charts → Chart hinzufügen → Vorhandenes Chart verknüpfen**.
+3. Wählen Sie ein Chart, das Sie verwalten dürfen.
+
+Sie benötigen zusätzlich Bearbeitungsrechte für die App. Öffentliche Download-Rechte allein reichen zum Verknüpfen nicht. Ein Chart kann aktuell nur einer App zugeordnet sein. Existiert dort bereits ein Upload-Chart mit demselben ursprünglichen Chart-Namen, werden die beiden nicht automatisch zusammengeführt.
+
+Die bestehende Adresse und alle Versionen bleiben erhalten. Pushen Sie weiterhin zum ursprünglichen Namespace:
+
+```bash
+# Persönlich gestartetes Chart – auch nach der App-Verknüpfung:
+helm push ./dist/demo-1.0.0.tgz "oci://$REGISTRY/charts"
+helm pull "oci://$REGISTRY/charts/demo" --version 1.0.0
+
+# Im Space gestartetes Chart – auch nach der App-Verknüpfung:
+helm push ./dist/demo-1.0.0.tgz "oci://$REGISTRY/spaces/$SPACE_ID/charts"
+```
+
+Wechseln Sie bei solchen Charts für neue Uploads nicht zu `/apps/APP_ID`, auch nicht zum Datei-Upload im App-Editor. Die dort angezeigten OCI-Befehle berücksichtigen die ursprüngliche Adresse. Besitzer beziehungsweise Space-Mitgliedschaft bestimmen weiterhin die Registry-Schreibrechte; App-Bearbeitungsrechte allein übertragen kein Chart-Eigentum.
+
+Nach der Verknüpfung gelten für Downloads die App-Regeln: Ein persönliches Chart einer öffentlichen App ist öffentlich, das einer privaten App bleibt geschützt. Ein Space-Chart darf nur einer App desselben Spaces zugeordnet werden und bleibt für Space-Mitglieder geschützt.
+
+Mit **Verknüpfung lösen** bleibt das unabhängig veröffentlichte Chart erhalten und erscheint wieder unter **Profil → Helm-Charts**, zunächst privat. Dasselbe passiert beim Löschen der App. Direkt appgebundene Charts werden dagegen beim Löschen der App mit entfernt.
+
+## OCI: herunterladen, untersuchen, rendern und installieren
+
+Setzen Sie `CHART` auf die vollständige Adresse Ihres Charts, beispielsweise eine dieser drei:
+
+```bash
+CHART="oci://$REGISTRY/charts/demo"
+# Alternativen:
+# CHART="oci://$REGISTRY/spaces/$SPACE_ID/charts/demo"
+# CHART="oci://$REGISTRY/apps/$APP_ID/demo"
+VERSION=1.0.0
+mkdir -p downloads unpacked
+
+# Paket herunterladen oder direkt entpacken
+helm pull "$CHART" --version "$VERSION" --destination ./downloads
+helm pull "$CHART" --version "$VERSION" --untar --untardir ./unpacked
+
+# Metadaten und Standardwerte ansehen
+helm show chart "$CHART" --version "$VERSION"
+helm show values "$CHART" --version "$VERSION" > values.yaml
+
+# Lokal rendern, ohne eine Release im Cluster anzulegen
+helm template demo "$CHART" --version "$VERSION" -f values.yaml
+
+# Installieren oder eine vorhandene Release aktualisieren
+helm upgrade --install demo "$CHART" --version "$VERSION" \
+  --namespace demo --create-namespace -f values.yaml
+
+# Frühere Release-Revisionen und Rollback im Kubernetes-Cluster
+helm history demo --namespace demo
+helm rollback demo 1 --namespace demo
+```
+
+Installation, Upgrade, History und Rollback benötigen Zugriff auf den Zielcluster. Ein Rollback bezieht sich auf eine Helm-Release-Revision, nicht auf den Versions-Tag im Registry-Speicher.
+
+### Versionen und Manifest-Digests
+
+Versionen sind unveränderlich. Erhöhen Sie `version` in `Chart.yaml`, packen Sie neu und pushen Sie erneut. Auch wenn nur die Anwendungsversion geändert wurde, benötigt ein verändertes Paket eine neue Chart-Version.
+
+Das Wiederholen desselben Manifestinhalts ist erlaubt. Manche Helm-Versionen erzeugen bei einem erneuten Push einen neuen Manifest-Zeitstempel. Dadurch kann auch bei unverändertem Chart-Paket ein Konflikt entstehen. Bevorzugen Sie eine neue Version; eine vorhandene Version lässt sich bei entsprechender Berechtigung im App-Editor ausdrücklich löschen.
+
+Build-Metadaten werden im Tag umgeschrieben: `1.0.0+build.1` wird zu `1.0.0_build.1`. In Helm-Befehlen verwenden Sie weiterhin `--version 1.0.0+build.1`.
+
+Für einen exakt festgelegten Download kann die beim Push ausgegebene **Manifest-Prüfsumme** verwendet werden:
+
+```bash
+# Den vollständigen sha256-Wert aus der Push-Ausgabe einsetzen.
+MANIFEST_DIGEST=sha256:ersetzen-durch-den-vollstaendigen-manifest-digest
+helm pull "oci://$REGISTRY/charts/demo@$MANIFEST_DIGEST"
+```
+
+Die Manifest-Prüfsumme ist nicht dieselbe wie die Prüfsumme der `.tgz`-Datei. Tags können auch über die OCI-API abgefragt werden; `helm search repo` durchsucht keine OCI-Namespaces:
+
+```bash
+curl --fail-with-body --user "ci:$JUSTAPPS_TOKEN" \
+  "https://$REGISTRY/v2/charts/demo/tags/list"
+# Für einen Space: /v2/spaces/SPACE_ID/charts/demo/tags/list
+# Für eine App:   /v2/apps/APP_ID/demo/tags/list
+```
+
+### Signierte Charts und Provenienz
+
+Wenn neben dem Paket eine `.prov`-Datei liegt, sendet Helm sie beim Push mit. JustApps speichert sie unverändert, prüft aber nicht selbst die Vertrauenswürdigkeit des Signierers.
+
+```bash
+# SIGNING_KEY und SECRET_KEYRING müssen auf Ihren Signierschlüssel zeigen.
+helm package ./demo --destination ./dist --sign \
+  --key "$SIGNING_KEY" --keyring "$SECRET_KEYRING"
+helm push ./dist/demo-1.0.0.tgz "oci://$REGISTRY/charts"
+
+helm pull "oci://$REGISTRY/charts/demo" --version 1.0.0 --prov
+helm verify ./demo-1.0.0.tgz --keyring ./trusted-public-keys.gpg
+```
+
+Die Prüfung geschieht beim Empfänger mit dessen vertrauenswürdigem Schlüsselbund. Details beschreibt die [Helm-Dokumentation zu Provenienz und Integrität](https://helm.sh/docs/topics/provenance/).
+
+## Ein Chart als Abhängigkeit eines anderen Charts verwenden
+
+Tragen Sie den **übergeordneten OCI-Pfad ohne Chart-Namen** als `repository` in die `Chart.yaml` des übergeordneten Charts ein:
+
+```yaml
+dependencies:
+  - name: demo
+    version: "1.0.0"
+    repository: oci://apps.example.com/charts
+```
+
+Für ein Space- oder App-Chart verwenden Sie entsprechend `oci://host/spaces/SPACE_ID/charts` oder `oci://host/apps/APP_ID`. Bei geschützten Quellen vorher am Registry-Host anmelden und anschließend die Abhängigkeiten laden:
+
+```bash
+helm dependency build ./parent-chart
+helm package ./parent-chart --destination ./dist
+```
+
+Bereits heruntergeladene Pakete können Sie auch ohne erneuten Registry-Abruf installieren:
+
+```bash
+helm upgrade --install demo ./downloads/demo-1.0.0.tgz \
+  --namespace demo --create-namespace -f values.yaml
+```
+
+## Klassisches Helm-Repository
+
+OCI-Login und klassische Repository-Anmeldung sind getrennt. Für OCI-Adressen führen Sie kein `helm repo add` aus. Umgekehrt ist das klassische Repository kein natives `helm push`-Ziel.
+
+Es enthält nur Charts verknüpfter Apps, die der Aufrufer sehen darf. Auch per OCI gepushte Charts stehen dort zur Verfügung, sobald sie einer App zugeordnet sind. Unverknüpfte persönliche und Space-Charts werden ausschließlich über OCI bereitgestellt.
+
+```bash
+# Alle sichtbaren Apps oder nur eine bestimmte App registrieren
+helm repo add justapps "https://$REGISTRY/api/v1/helm"
+helm repo add my-app "https://$REGISTRY/api/v1/helm/apps/$APP_ID"
+helm repo update
+helm search repo justapps --versions
+
+# Den tatsächlichen Chart-Namen beziehungsweise Alias aus dem Editor verwenden.
+helm pull justapps/demo --version 1.0.0
+helm show values justapps/demo --version 1.0.0
+helm upgrade --install demo justapps/demo --version 1.0.0 \
+  --namespace demo --create-namespace
+```
+
+Bei erforderlicher Anmeldung übergeben Sie das JustApps-Token als Passwort:
+
+```bash
+helm repo add justapps "https://$REGISTRY/api/v1/helm" \
+  --username ci --password "$JUSTAPPS_TOKEN"
+helm repo update justapps
+```
+
+Ein Space-Chart bleibt auch im klassischen Index für Nichtmitglieder verborgen. Eine App-Zuordnung hebt die Space-Rechte nicht auf.
+
+## Weitere Quellen: Datei, Git und Upstream
+
+Diese Wege konfigurieren Sie unter **App bearbeiten → Helm-Charts → Chart hinzufügen**. Dafür muss die App bereits existieren.
+
+| Quelle        | Vorgehen                                                                                  | Aktualisierung                                                                        | Abruf durch Nutzer     |
+| ------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------- |
+| Datei         | Mit `helm package` erstellte `.tgz` hochladen                                             | Weitere Pakete mit neuer Version hochladen                                            | Klassisches Repository |
+| Git           | Repository mit der App synchronisieren und Chart-Verzeichnis wie `deploy/chart` auswählen | Bei Repository-Synchronisation oder „Jetzt neu packen“                                | Klassisches Repository |
+| OCI-Upstream  | Referenz wie `oci://ghcr.io/organisation/charts/demo` eintragen                           | Versionen abgleichen, optional Versionseinschränkung und Vorabversionen konfigurieren | Klassisches Repository |
+| HTTP-Upstream | Repository-URL und separaten Chart-Namen eintragen                                        | Wie OCI-Upstream                                                                      | Klassisches Repository |
+
+Bei Upstreams können Zugangsdaten und die Verwendung des administrativ konfigurierten HTTP(S)-Proxys angegeben werden. Versionen werden zunächst erfasst; Pakete werden beim ersten Abruf geladen und zwischengespeichert. Git- und Upstream-Abgleiche laufen im Hintergrund und der Editor lädt ihren Status nach.
+
+Die Richtung ist wichtig: Ein OCI-Upstream als Quelle macht JustApps nicht automatisch zu einem OCI-Spiegel unter `/v2/`. Diese Versionen werden über den klassischen Index ausgeliefert. Die direkte OCI-Bereitstellung gilt für per `helm push` veröffentlichte Versionen.
+
+## CI und Management-API
+
+Ein vollständiger CI-Ablauf für ein persönliches Chart:
+
+```bash
+set -eu
+: "${REGISTRY:?REGISTRY fehlt}"
+: "${JUSTAPPS_TOKEN:?JUSTAPPS_TOKEN fehlt}"
+printf '%s' "$JUSTAPPS_TOKEN" | helm registry login "$REGISTRY" \
+  --username ci --password-stdin
+helm dependency build ./demo
+helm lint ./demo
+mkdir -p dist
+helm package ./demo --destination ./dist
+helm push ./dist/demo-1.0.0.tgz "oci://$REGISTRY/charts"
+```
+
+Passen Sie den Paketnamen an die Versionsnummer Ihres Builds an. Für Space- und App-Charts ersetzen Sie ausschließlich das Push-Ziel durch den passenden Pfad aus der Übersicht.
+
+Die Management-API verwendet **Bearer-Authentifizierung**, während Helm für Registry- und Repository-Zugriffe HTTP Basic mit dem Token als Passwort verwendet:
+
+```bash
+API="https://$REGISTRY/api/v1"
+
+# Nicht verknüpfte Charts auflisten; id aus der Antwort als CHART_ID übernehmen.
+curl --fail-with-body -H "Authorization: Bearer $JUSTAPPS_TOKEN" \
+  "$API/helm/registry-charts"
+
+# Eigenes persönliches Chart ohne App öffentlich freigeben; false macht es privat.
+curl --fail-with-body -X PATCH \
+  -H "Authorization: Bearer $JUSTAPPS_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"public":true}' "$API/helm/registry-charts/$CHART_ID"
+
+# Mit einer später angelegten App verknüpfen.
+curl --fail-with-body -X POST \
+  -H "Authorization: Bearer $JUSTAPPS_TOKEN" -H 'Content-Type: application/json' \
+  --data "{\"chartId\":\"$CHART_ID\"}" "$API/apps/$APP_ID/helm/link"
+
+# Alternativ: klassischer Datei-Upload zu einer bestehenden App.
+curl --fail-with-body -H "Authorization: Bearer $JUSTAPPS_TOKEN" \
+  -F 'file=@./dist/demo-1.0.0.tgz' "$API/apps/$APP_ID/helm/upload"
+```
+
+Die API erlaubt nur dieselben Aktionen wie der Editor. Die Sichtbarkeit lässt sich nur bei persönlichen Charts ohne App ändern. Der Datei-Upload ist kein Ersatz-Push für ein unabhängig gestartetes Registry-Chart nach dessen Verknüpfung.
+
+| Aktion                                                                       | Management-Endpunkt                                                |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Charts und Versionen einer App lesen                                         | `GET /api/v1/apps/APP_ID/helm`                                     |
+| Git-/Upstream-Quelle hinzufügen                                              | `POST /api/v1/apps/APP_ID/helm/charts`                             |
+| Name oder Quellkonfiguration bearbeiten                                      | `PUT /api/v1/apps/APP_ID/helm/charts/CHART_ID`                     |
+| Git-/Upstream-Abgleich starten                                               | `POST /api/v1/apps/APP_ID/helm/charts/CHART_ID/refresh`            |
+| Eine veröffentlichte Version löschen                                         | `DELETE /api/v1/apps/APP_ID/helm/charts/CHART_ID/versions/VERSION` |
+| App-eigenes Chart löschen oder unabhängiges Registry-Chart von der App lösen | `DELETE /api/v1/apps/APP_ID/helm/charts/CHART_ID`                  |
+
+`helm uninstall` entfernt nur eine Release aus einem Kubernetes-Cluster. Es löscht kein Paket aus JustApps. OCI-DELETE für veröffentlichte Manifeste und eine eigene Löschoberfläche für noch nicht verknüpfte Charts werden derzeit nicht angeboten.
+
+## Wenn etwas nicht funktioniert
+
+| Symptom                                        | Prüfung und Lösung                                                                                                                             |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401 Unauthorized`                             | Mit aktuellem Token am richtigen Host anmelden. Bei privaten Charts und Spaces sind Zugangsdaten nötig.                                        |
+| `403 Denied` oder Chart nicht sichtbar         | Besitz, akzeptierte Space-Mitgliedschaft und gegebenenfalls App-Bearbeitungsrechte prüfen. Ein erfolgreicher Login allein reicht nicht.        |
+| App-Pfad liefert `404`                         | App muss bereits existieren; App-ID und ursprünglichen Chart-Namen prüfen. Ohne App zuerst `/charts` oder `/spaces/SPACE_ID/charts` verwenden. |
+| `/v2/` liefert HTML oder einen Frontend-Fehler | Reverse-Proxy muss `/v2/` direkt zum Backend leiten.                                                                                           |
+| Bereits vorhandene Version / Manifest-Konflikt | Chart-Version erhöhen und neu packen; auch erneute Manifest-Zeitstempel können Konflikte verursachen.                                          |
+| Erneuter Push nach Verknüpfung wird abgelehnt  | Den ursprünglichen persönlichen oder Space-Pfad verwenden, nicht `/apps/APP_ID`.                                                               |
+| Persönlicher Repository-Name schon vergeben    | Anderen Chart-Namen verwenden; vorhandene öffentliche Charts bleiben im Besitz ihres Erstellers.                                               |
+| `413` / zu großes Paket                        | JustApps-Upload-Limit und Proxy-/Ingress-Limit prüfen.                                                                                         |
+| `429` bei Uploads                              | Temporäres Upload-Limit des Benutzer-, Space- oder App-Bereichs erreicht; abgelaufene Uploads werden bereinigt.                                |
+| Version fehlt in `helm search repo`            | Klassischen Index mit `helm repo update` aktualisieren; unverknüpfte OCI-Charts sind dort nicht enthalten.                                     |
+| Version fehlt nach Git-/Upstream-Konfiguration | Hintergrundabgleich und dessen Fehler/Hinweise im Editor prüfen; Versionsfilter und Vorabversionen berücksichtigen.                            |
+| TLS-Zertifikatsfehler                          | Vertrauenswürdige Zertifikate am Registry-Host bereitstellen. `--plain-http` ist nur für lokale HTTP-Tests gedacht.                            |
+| `registry_owner_id does not exist`             | Aktualisiertes Backend neu starten, damit Migration 74 ausgeführt wird. Details auf der Admin-Seite.                                           |
+
+Informationen zu Betrieb, Limits, Migrationen und dem aktuellen Umfang der Adminübersicht finden Sie unter [Helm-Hosting und OCI-Registry](/admin/integrations/helm-charts). Weitere Befehlsdetails: [Helm OCI](https://helm.sh/docs/topics/registries/), [helm pull](https://helm.sh/docs/helm/helm_pull/) und [helm verify](https://helm.sh/docs/helm/helm_verify/).

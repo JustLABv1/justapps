@@ -1,6 +1,7 @@
 package helmcharts
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -192,6 +193,21 @@ type UploadResult struct {
 // to the app's upload chart with the same Chart.yaml name; when there is none
 // a new chart is created, named alias or the Chart.yaml name.
 func UploadPackage(ctx context.Context, db *bun.DB, appID string, data []byte, alias string) (UploadResult, error) {
+	return uploadPackage(ctx, db, appID, data, alias, nil, nil, nil, uuid.Nil, uuid.Nil, "")
+}
+
+// UploadOCIPackage atomically publishes a chart and its original OCI manifest.
+func UploadOCIPackage(ctx context.Context, db *bun.DB, appID string, data, manifest, config, provenance []byte) (UploadResult, error) {
+	return uploadPackage(ctx, db, appID, data, "", manifest, config, provenance, uuid.Nil, uuid.Nil, "")
+}
+
+// UploadRegistryPackage publishes to a stable, user-owned registry repository.
+// expectedAppID prevents publishing under stale permissions while linking races.
+func UploadRegistryPackage(ctx context.Context, db *bun.DB, expectedAppID string, ownerID, spaceID uuid.UUID, repository string, data, manifest, config, provenance []byte) (UploadResult, error) {
+	return uploadPackage(ctx, db, expectedAppID, data, "", manifest, config, provenance, ownerID, spaceID, repository)
+}
+
+func uploadPackage(ctx context.Context, db *bun.DB, appID string, data []byte, alias string, manifest, config, provenance []byte, registryOwner, registrySpace uuid.UUID, repository string) (UploadResult, error) {
 	info, err := InspectPackage(data)
 	if err != nil {
 		return UploadResult{}, err
@@ -206,10 +222,25 @@ func UploadPackage(ctx context.Context, db *bun.DB, appID string, data []byte, a
 
 	var result UploadResult
 	err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// Serialize uploads for a source name across backend instances. This
+		// protects immutable versions, package paths and global alias allocation.
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "helm-upload:"+info.Name); err != nil {
+			return err
+		}
 		var chart models.HelmChart
-		err := tx.NewSelect().Model(&chart).
-			Where("app_id = ? AND source = ? AND source_name = ?", appID, models.HelmSourceUpload, info.Name).
-			Limit(1).Scan(ctx)
+		query := tx.NewSelect().Model(&chart)
+		if repository != "" {
+			query = query.Where("oci_repository = ?", repository)
+		} else {
+			query = query.Where("app_id = ? AND source = ? AND source_name = ?", appID, models.HelmSourceUpload, info.Name)
+		}
+		err := query.Limit(1).Scan(ctx)
+		if err == nil && repository != "" && (chart.AppID != appID || (chart.RegistryOwnerID != registryOwner || chart.RegistrySpaceID != registrySpace)) {
+			return ErrNameTaken
+		}
+		if err == nil && repository == "" && chart.OCIRepository != "" {
+			return ErrNameTaken
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			name := strings.TrimSpace(alias)
 			if name == "" {
@@ -222,12 +253,39 @@ func UploadPackage(ctx context.Context, db *bun.DB, appID string, data []byte, a
 			if err != nil {
 				return err
 			}
+			if taken && manifest != nil {
+				// The classic index has a global namespace; OCI is app-scoped.
+				// Keep the original name in source_name and allocate an alias.
+				if repository != "" {
+					scope := registryOwner
+					if registrySpace != uuid.Nil {
+						scope = registrySpace
+					}
+					prefix := info.Name
+					if len(prefix) > 90 {
+						prefix = prefix[:90]
+					}
+					name = prefix + "-" + scope.String()[:8]
+				} else {
+					name = appID + "-" + info.Name
+				}
+				if err := ValidateChartName(name); err != nil {
+					return err
+				}
+				taken, err = NameTaken(ctx, tx, name, uuid.Nil)
+				if err != nil {
+					return err
+				}
+			}
 			if taken {
 				return ErrNameTaken
 			}
 			now := time.Now().UTC()
 			chart = models.HelmChart{
 				ID:                  uuid.New(),
+				RegistryOwnerID:     registryOwner,
+				RegistrySpaceID:     registrySpace,
+				OCIRepository:       repository,
 				AppID:               appID,
 				Name:                name,
 				SourceName:          info.Name,
@@ -249,6 +307,15 @@ func UploadPackage(ctx context.Context, db *bun.DB, appID string, data []byte, a
 		version, _, err := publishPackage(ctx, tx, chart, data, info, warnings, false)
 		if err != nil {
 			return err
+		}
+		if manifest != nil {
+			if len(version.OCIManifest) > 0 && !bytes.Equal(version.OCIManifest, manifest) {
+				return ErrVersionExists
+			}
+			version.OCIManifest, version.OCIConfig, version.OCIProvenance = manifest, config, provenance
+			if _, err := tx.NewUpdate().Model(&version).Column("oci_manifest", "oci_config", "oci_provenance").WherePK().Exec(ctx); err != nil {
+				return err
+			}
 		}
 		chart.LastRefreshedAt = time.Now().UTC()
 		chart.LastRefreshStatus = statusFor(warnings, nil)
@@ -633,11 +700,11 @@ func DeleteVersion(ctx context.Context, db bun.IDB, version models.HelmChartVers
 	return nil
 }
 
-// RemoveAppChartFiles deletes the stored packages of every chart of an app.
-// The rows go with the app through ON DELETE CASCADE.
+// RemoveAppChartFiles deletes packages of app-owned charts before CASCADE.
+// Independently owned registry charts are detached by the app deletion trigger.
 func RemoveAppChartFiles(ctx context.Context, db bun.IDB, appID string) {
 	var charts []models.HelmChart
-	if err := db.NewSelect().Model(&charts).Column("id").Where("app_id = ?", appID).Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(&charts).Column("id").Where("app_id = ? AND oci_repository IS NULL", appID).Scan(ctx); err != nil {
 		return
 	}
 	for _, chart := range charts {

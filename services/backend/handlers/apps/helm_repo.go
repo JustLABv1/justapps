@@ -138,7 +138,7 @@ func visibleCharts(c *gin.Context, db *bun.DB, viewer helmViewer, charts []helmc
 	}
 	result := make([]helmcharts.ChartWithVersions, 0, len(charts))
 	for _, item := range charts {
-		if allowed[item.Chart.AppID] {
+		if allowed[item.Chart.AppID] && (item.Chart.RegistrySpaceID == uuid.Nil || registryChartManager(viewer, item.Chart.RegistryOwnerID, item.Chart.RegistrySpaceID)) {
 			result = append(result, item)
 		}
 	}
@@ -190,6 +190,11 @@ func ServeAppHelmIndex(c *gin.Context, db *bun.DB) {
 		httperror.InternalServerError(c, "Charts konnten nicht geladen werden", err)
 		return
 	}
+	charts, err = visibleCharts(c, db, viewer, charts)
+	if err != nil {
+		httperror.InternalServerError(c, "Charts konnten nicht geladen werden", err)
+		return
+	}
 	writeIndex(c, charts, helmRepoBaseURL(c, settings))
 }
 
@@ -204,6 +209,10 @@ func ServeHelmChartPackage(c *gin.Context, db *bun.DB) {
 	ctx := c.Request.Context()
 	chart, err := helmcharts.FindChartByName(ctx, db, c.Param("name"))
 	if err != nil {
+		helmNotVisible(c, viewer)
+		return
+	}
+	if chart.RegistrySpaceID != uuid.Nil && !registryChartManager(viewer, chart.RegistryOwnerID, chart.RegistrySpaceID) {
 		helmNotVisible(c, viewer)
 		return
 	}

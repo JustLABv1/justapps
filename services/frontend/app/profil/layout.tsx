@@ -5,13 +5,14 @@ import { Tabs } from '@/components/panelui/tabs';
 import { ProfileHeader } from '@/components/profile/ProfileHeader';
 import { useUpdates } from '@/context/UpdatesContext';
 import { useAuth } from '@/context/AuthContext';
-import { Bell, Bot, KeyRound, UserRound } from 'lucide-react';
+import { Bell, Package, Bot, KeyRound, UserRound } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 
 const profileLinks = [
   { href: '/profil', label: 'Übersicht', icon: UserRound },
   { href: '/profil/benachrichtigungen', label: 'Benachrichtigungen', icon: Bell },
+  { href: '/profil/charts', label: 'Helm-Charts', icon: Package },
   { href: '/profil/tokens', label: 'API-Tokens', icon: KeyRound },
   { href: '/profil/mcp', label: 'MCP einrichten', icon: Bot },
 ];

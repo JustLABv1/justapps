@@ -134,6 +134,7 @@ export default function ProfilMcpPage() {
                   <TokenReveal token={token} />
                 ) : (
                   <CreateTokenForm
+                    defaultName="Mein MCP-Agent"
                     create={create}
                     onCreated={(created) => {
                       setToken(created);

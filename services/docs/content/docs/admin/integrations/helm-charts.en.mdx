@@ -1,0 +1,148 @@
+---
+title: Helm hosting and OCI registry
+description: Configuration, access rules, admin visibility, storage, proxy routing and chart-hosting migrations.
+---
+
+JustApps hosts Helm charts through an OCI registry and a classic HTTP index. For complete push, pull, install, CI and app-linking workflows, see [Publish and consume Helm charts](/app-creators/helm-charts).
+
+This registry hosts your apps' charts. The [Helm deployment guide](/admin/deployment/helm) instead covers installing the JustApps platform itself.
+
+## Enable and configure hosting
+
+Open **Administration → Integrations → Helm**. Settings live in PostgreSQL and can be read or changed through `GET /api/v1/settings/helm` and `PUT /api/v1/settings/helm`. These endpoints require an administrator token.
+
+| Setting                       | Default       | Meaning                                                                                                                           |
+| ----------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Enabled                       | `true`        | Enables chart repository and registry access                                                                                      |
+| Public base URL               | Empty         | External base such as `https://apps.example.com`, without `/api/v1/helm`; empty uses the request host/scheme or forwarded headers |
+| HTTP/HTTPS proxy and No Proxy | Empty         | Outbound upstream requests; proxy environment variables are also considered                                                       |
+| Allow private networks        | `false`       | Allows deliberately configured internal upstreams; target address validation remains active                                       |
+| Maximum upload size           | `10` MB       | Configurable from 1–500 MB; also applies to OCI blob uploads                                                                      |
+| Upstream refresh interval     | `360` minutes | `0` disables periodic refresh; maximum 10080 minutes                                                                              |
+
+The upstream proxy controls **outbound** backend downloads. It does not replace **inbound** reverse-proxy routing for Helm clients.
+
+## Namespaces and access
+
+| Namespace                     | Purpose                                     | Management                                       | Downloads                                                |
+| ----------------------------- | ------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------- |
+| `charts/NAME`                 | Personal chart, with or without an app      | Owner and administrators                         | Initially private; can be made public before app linking |
+| `spaces/SPACE_ID/charts/NAME` | Private Space chart                         | Accepted members, Space owner and administrators | Protected by Space membership                            |
+| `apps/APP_ID/NAME`            | Chart published directly to an existing app | According to app edit permissions                | According to app visibility                              |
+
+There is no public Space record and no `spaces/public` namespace. The public catalog consists of apps without a Space ID. Publish a chart without an app under `charts/NAME`, then enable public access in **Profile → Helm charts**.
+
+A successful `helm registry login` proves identity only. It grants neither global write permissions nor ownership of public charts. User status, token and Space membership changes affect subsequent requests. The global app-store login requirement also applies to public downloads.
+
+Independent personal and Space charts retain their owner and OCI address after linking to an app. Downloads then also consider app visibility. Space charts can only be linked within the same Space; publishing an app does not override Space protection.
+
+## What can administrators currently see?
+
+**Profile → Helm charts** shows administrators all registry charts **not yet linked to an app**, including those owned by other users and Spaces. The page shows the OCI address, personal/Space scope and visibility. Administrators can change public access for personal, unlinked charts there.
+
+This is **not a complete inventory**:
+
+- Already linked registry charts and directly app-owned charts do not appear in that list.
+- Git, upstream and classic file-upload charts are managed through their respective apps.
+- A central admin table covering all charts, owners, resolved Space names, apps, versions and storage locations is not implemented yet.
+
+`GET /api/v1/helm/registry-charts` has the same unlinked-only scope. `GET /api/v1/apps/APP_ID/helm` lists a specific app's charts and versions according to current app and Space permissions. The classic `index.yaml` is also filtered by visibility; it is not a complete administrative inventory.
+
+## Reverse proxy and ingress
+
+OCI clients use **`/v2/` at the registry host root**. Routing `/api/v1/helm` alone is insufficient for `helm push`.
+
+| Public path                 | Backend function                                     |
+| --------------------------- | ---------------------------------------------------- |
+| `/v2/` and `/v2/...`        | OCI login, blobs, manifests and tags                 |
+| `/api/v1/helm/...`          | Classic index, downloads and registry management API |
+| `/api/v1/apps/.../helm/...` | App-specific chart management                        |
+
+The supplied Compose Nginx configuration and default Helm ingress paths include the OCI route. For custom Helm ingress paths, add:
+
+```yaml
+ingress:
+  hosts:
+    - host: apps.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+        - path: /api/v1
+          pathType: Prefix
+          backend: true
+        - path: /v2
+          pathType: Prefix
+          backend: true
+        - path: /docs
+          pathType: Prefix
+          docs: true
+```
+
+This replaces the complete path list for a host. Retain any additional paths required by your installation, such as `/metrics`. See the [deployment guide](/admin/deployment/helm) for ingress details.
+
+Preserve `Authorization`, `Content-Type`, query parameters and the response headers `Location`, `Range` and `Docker-Content-Digest`. OCI uploads use methods including `POST`, `PATCH` and `PUT`; allowing only GET and POST is insufficient. Forwarded host and scheme must match the externally visible address, including a nonstandard public port.
+
+Proxy and ingress body limits must accommodate your desired upload size. The provided Compose configuration sets `client_max_body_size 50m`; increasing the JustApps limit does not automatically raise the proxy limit. Use HTTPS with a certificate trusted by clients. `--plain-http` is for local HTTP tests only.
+
+## Storage and multiple backend instances
+
+Chart metadata, versions, original OCI manifests, OCI configuration and provenance files live in PostgreSQL. Package `.tgz` files live under `charts/` in the configured backend data directory. Upload sessions and temporary uploaded blobs live under `oci-staging/`.
+
+All backend instances must share **the same database and the same writable persistent data directory**. The filesystem must support the file locks used by the backend. Instances with separate local data directories cannot reliably handle one another's chunked uploads or downloads.
+
+Include both PostgreSQL and the persistent data directory in your operational backup. A database dump alone does not include chart package files.
+
+## Limits and cleanup
+
+| Limit                          | Behavior                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------- |
+| Package/blob size              | Configured upload limit; reverse-proxy and ingress body limits apply too  |
+| OCI manifest                   | Maximum 1 MiB                                                             |
+| OCI configuration              | Maximum 1 MiB                                                             |
+| OCI provenance file            | Maximum 1 MiB                                                             |
+| Temporary upload objects       | Maximum 64 per user, Space or directly app-owned upload scope             |
+| Temporary data expiration      | After one hour; cleanup every 15 minutes and during subsequent uploads    |
+| Manually started chart refresh | Independent five-minute background budget, detached from the HTTP request |
+
+Temporary objects include upload sessions and temporarily retained uploaded blobs, so one push can use several objects. A `429` does not mean “64 published charts.” Cleanup does not delete published package files.
+
+Git and upstream refreshes run in the background. Creating or editing a source does not wait for the full download. The editor polls for status; refresh failures are persisted using a separate short context even when the refresh has timed out.
+
+## Linking, deletion and version changes
+
+- Independent charts always receive new versions through their original personal or Space namespace.
+- Unlinking an app preserves package files and the OCI address and resets public access to private.
+- Deleting an app also privately detaches independently published registry charts; directly app-owned charts are removed with the app.
+- Deleting a Space removes charts owned by that Space. App deletion protection does not transfer a Space-owned chart outside its owning Space.
+- Explicitly deleted chart versions are no longer available through the classic index or their OCI manifest. Previously downloaded copies remain with their recipients.
+- `helm uninstall` changes Kubernetes releases, not registry storage.
+
+OCI DELETE for published manifests is not implemented. Version management currently happens in the app editor; unlinked charts do not yet have a dedicated deletion UI.
+
+## Migrations and troubleshooting
+
+The backend runs migrations under a migration lock before starting the API:
+
+| Migration | Purpose                                                                                |
+| --------- | -------------------------------------------------------------------------------------- |
+| 72        | Helm charts, versions and settings                                                     |
+| 73        | OCI manifest, configuration and provenance storage                                     |
+| 74        | Independent charts, ownership, Space assignment, public access and safe app detachment |
+
+**`column hc.registry_owner_id does not exist`:** The backend expects ownership fields but the database has not received migration 74. Restart the updated backend and inspect its migration log. Already applied migration 73 is not rerun; ownership is therefore a separate migration 74. Migration records do not need to be deleted manually.
+
+If a migration fails, inspect the specific PostgreSQL error, selected database and backend user's DDL privileges. Restarting an old image cannot apply a migration it does not contain. Deploy the corrected backend version to every instance.
+
+Other common errors:
+
+| Error                                                            | Common cause                                                                                           |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| HTML/frontend 404 at `/v2/`                                      | Missing backend route at the reverse proxy                                                             |
+| `401` for a public chart                                         | Global catalog login requirement or stale/incorrect registry credentials                               |
+| `403` on push                                                    | Missing app edit rights, another owner or unaccepted Space membership                                  |
+| `413`                                                            | Chart, blob or proxy body limit exceeded                                                               |
+| `429`                                                            | Too many unexpired temporary objects in the upload scope                                               |
+| `context canceled` after about 30 seconds when creating a source | Old synchronous backend version or canceled request; use the current background-refresh implementation |
+| Package only works on some backend instances                     | Data directory is not shared                                                                           |
+
+The registry supports Helm charts with optional provenance, not container images, OCI indexes or general OCI artifacts. Upstream sources are served through the classic Helm index instead of automatically becoming OCI mirrors.
