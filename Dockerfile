@@ -41,7 +41,9 @@ RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o justapps-backend
 FROM alpine:3.24 AS runner
 WORKDIR /app
 
-RUN apk add --upgrade --no-cache \
+# Refresh preinstalled base packages as well as added runtime dependencies.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
     ca-certificates \
     libstdc++ \
     libatomic \
