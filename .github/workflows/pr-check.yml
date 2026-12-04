@@ -97,6 +97,20 @@ jobs:
           NEXT_TELEMETRY_DISABLED: 1
 
   build-backend:
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: oci_test
+          POSTGRES_PASSWORD: oci_test
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U oci_test -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     name: Build Backend
     needs: changes
     if: needs.changes.outputs.backend == 'true'
@@ -117,6 +131,24 @@ jobs:
 
       - name: Download dependencies
         run: go mod download
+
+      - name: Setup Helm for OCI integration tests
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v4.3.1
+
+      - name: Test Helm registry and chart publishing
+        run: go test ./functions/helmoci ./functions/helmcharts ./handlers/apps
+        env:
+          JUSTAPPS_TEST_POSTGRES_DSN: postgres://oci_test:oci_test@127.0.0.1:5432/postgres?sslmode=disable
+
+      - name: Setup Helm 3 for compatibility test
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+
+      - name: Test Helm 3 push and pull
+        run: go test -count=1 ./functions/helmoci -run TestHelmCLI
 
       - name: Vet
         run: go vet ./...

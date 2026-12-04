@@ -165,6 +165,9 @@ ingress:
         - path: /api/v1
           pathType: Prefix
           backend: true
+        - path: /v2
+          pathType: Prefix
+          backend: true
         - path: /metrics
           pathType: Prefix
           backend: true

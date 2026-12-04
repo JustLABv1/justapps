@@ -1,5 +1,6 @@
 "use client";
 
+import { RegistryChartsPanel } from "@/components/RegistryChartsPanel";
 import { CodeBlock } from "@/components/CodeBlock";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Alert } from "@/components/panelui/alert";
@@ -12,7 +13,7 @@ import { Menu } from "@/components/panelui/menu";
 import { Spinner } from "@/components/panelui/spinner";
 import { Switch } from "@/components/panelui/switch";
 import { Table } from "@/components/panelui/table";
-import { formatBytes, type HelmAppState, type HelmChart, type HelmChartInput, helmApi, helmInstallCommands } from "@/lib/helm";
+import { formatBytes, type HelmAppState, type HelmChart, type HelmChartInput, helmApi, helmInstallCommands, helmOCICommands } from "@/lib/helm";
 import { toast } from "@/lib/toast";
 import { CloudDownload, FileArchive, FolderGit2, Globe, Pencil, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -61,6 +62,7 @@ function sourceDetail(chart: HelmChart) {
 export function HelmChartsSection({ appId }: { appId: string }) {
   const [state, setState] = useState<HelmAppState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; description: string; run: () => Promise<HelmAppState> } | null>(null);
@@ -146,6 +148,10 @@ export function HelmChartsSection({ appId }: { appId: string }) {
               Chart hinzufügen
             </Menu.Trigger>
             <Menu.Content>
+              <Menu.Item onClick={() => setLinking(true)}>
+                <CloudDownload />
+                Vorhandenes Chart verknüpfen
+              </Menu.Item>
               <Menu.Item onClick={() => setDialog({ kind: "upload" })}>
                 <Upload />
                 Paket hochladen
@@ -177,8 +183,18 @@ export function HelmChartsSection({ appId }: { appId: string }) {
         )}
       </EditorCard>
 
+      {state.canManage && state.ociRepoUrl && (
+        <EditorCard title="Charts mit Helm push veröffentlichen" description="Melden Sie sich mit Ihrem JustApps-Zugriffstoken als Passwort an. Helm ergänzt Chart-Name und Version aus dem Paket.">
+          <div className="flex flex-col gap-3">
+            <CodeBlock code={helmOCICommands(state.ociRepoUrl).login} label="An der Registry anmelden" filename="Terminal" language="bash" />
+            <CodeBlock code={helmOCICommands(state.ociRepoUrl).push} label="Chart veröffentlichen" filename="Terminal" language="bash" />
+          </div>
+        </EditorCard>
+      )}
+
       {state.charts.map((chart) => {
         const status = STATUS[chart.lastRefreshStatus] || STATUS.never;
+        const chartCanManage = state.canManage && chart.canManage !== false;
         const removable = chart.source !== "upstream";
         return (
           <EditorCard
@@ -186,14 +202,14 @@ export function HelmChartsSection({ appId }: { appId: string }) {
             title={chart.name}
             description={<>{SOURCE_LABEL[chart.source]} · {sourceDetail(chart)}</>}
             action={<Badge variant={status.variant} dot>{status.label}</Badge>}
-            footer={state.canManage ? (
+            footer={chartCanManage ? (
               <div className="flex w-full flex-wrap items-center gap-2">
-                {chart.source === "upload" ? (
+                {chart.source === "upload" ? (chart.ociRepository ? null : (
                   <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "upload", chart })}>
                     <Upload />
                     Neue Version hochladen
                   </Button>
-                ) : (
+                )) : (
                   <Button variant="outline" size="sm" loading={working === `refresh:${chart.id}` || chart.lastRefreshStatus === "refreshing"} disabled={!!working || chart.lastRefreshStatus === "refreshing"} onClick={() => run(`refresh:${chart.id}`, () => helmApi.refresh(appId, chart.id), "Chart-Abgleich gestartet.")}>
                     <RefreshCw />
                     {chart.source === "git" ? "Jetzt neu packen" : "Versionen abgleichen"}
@@ -209,17 +225,23 @@ export function HelmChartsSection({ appId }: { appId: string }) {
                   className="ms-auto text-destructive"
                   disabled={!!working}
                   onClick={() => setConfirm({
-                    title: `Chart „${chart.name}“ löschen?`,
-                    description: "Alle Versionen werden aus dem JustApps-Repository entfernt. Installationen, die das Chart beziehen, können es danach nicht mehr laden.",
+                    title: chart.ociRepository ? `Verknüpfung von „${chart.name}“ lösen?` : `Chart „${chart.name}“ löschen?`,
+                    description: chart.ociRepository ? "Das Chart bleibt unter seiner OCI-Adresse erhalten und wird wieder privat unter Profil → Helm-Charts aufgeführt." : "Alle Versionen werden aus dem JustApps-Repository entfernt. Installationen, die das Chart beziehen, können es danach nicht mehr laden.",
                     run: () => helmApi.remove(appId, chart.id),
                   })}
                 >
                   <Trash2 />
-                  Chart löschen
+                  {chart.ociRepository ? "Verknüpfung lösen" : "Chart löschen"}
                 </Button>
               </div>
             ) : undefined}
           >
+            {chartCanManage && chart.ociRepository && state.ociRepoUrl && (
+              <CodeBlock code={helmOCICommands(state.ociRepoUrl, chart).push} label="Neue Version über den ursprünglichen OCI-Pfad veröffentlichen" filename="Terminal" language="bash" />
+            )}
+            {state.ociRepoUrl && helmOCICommands(state.ociRepoUrl, chart).pull && (
+              <CodeBlock code={helmOCICommands(state.ociRepoUrl, chart).pull!} label="Chart über OCI herunterladen" filename="Terminal" language="bash" />
+            )}
             {chart.lastRefreshError && (
               <Alert variant="plain" tone="destructive">
                 <Alert.Icon />
@@ -251,7 +273,7 @@ export function HelmChartsSection({ appId }: { appId: string }) {
                     <Table.Head>App-Version</Table.Head>
                     <Table.Head>Veröffentlicht</Table.Head>
                     <Table.Head align="end">Größe</Table.Head>
-                    {state.canManage && removable && <Table.Head align="end"><span className="sr-only">Aktionen</span></Table.Head>}
+                    {chartCanManage && removable && <Table.Head align="end"><span className="sr-only">Aktionen</span></Table.Head>}
                   </Table.Row>
                 </Table.Header>
                 <Table.Body>
@@ -272,7 +294,7 @@ export function HelmChartsSection({ appId }: { appId: string }) {
                       <Table.Cell className="font-mono text-muted-foreground">{version.appVersion || "–"}</Table.Cell>
                       <Table.Cell className="text-muted-foreground">{formatDate(version.createdAt)}</Table.Cell>
                       <Table.Cell align="end" className="tabular-nums text-muted-foreground">{formatBytes(version.sizeBytes)}</Table.Cell>
-                      {state.canManage && removable && (
+                      {chartCanManage && removable && (
                         <Table.Cell align="end">
                           <Button
                             variant="ghost"
@@ -299,6 +321,20 @@ export function HelmChartsSection({ appId }: { appId: string }) {
         );
       })}
 
+      {linking && (
+        <Dialog open onOpenChange={(open) => !open && setLinking(false)}>
+          <Dialog.Content size="lg">
+            <Dialog.Header title="Chart mit dieser App verknüpfen" description="Die OCI-Adresse bleibt erhalten. Nach dem Verknüpfen gelten die Sichtbarkeitsregeln dieser App." />
+            <Dialog.Body>
+              <RegistryChartsPanel onLink={async (chartId) => {
+                setState(await helmApi.link(appId, chartId));
+                setLinking(false);
+                toast.success("Chart verknüpft.");
+              }} />
+            </Dialog.Body>
+          </Dialog.Content>
+        </Dialog>
+      )}
       {dialog && (
         <ChartDialog
           state={state}

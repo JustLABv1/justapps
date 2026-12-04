@@ -132,7 +132,7 @@ export function TokenReveal({ token }: { token: string }) {
 export function CreateTokenForm({
   create,
   onCreated,
-  defaultName = 'Mein MCP-Agent',
+  defaultName = 'Meine Integration',
   submitLabel = 'Token erstellen',
   id,
   hideSubmit = false,
@@ -177,7 +177,7 @@ export function CreateTokenForm({
           value={name}
           maxLength={120}
           onChange={(event) => setName(event.target.value)}
-          placeholder="z. B. Claude auf meinem Laptop"
+          placeholder="z. B. Helm CI oder Deploy-Skript"
         />
         <Field.Description>Woran du das Token später wiedererkennst.</Field.Description>
       </Field>

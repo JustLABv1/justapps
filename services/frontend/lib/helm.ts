@@ -3,6 +3,7 @@ import { fetchApi } from './api';
 export type HelmSource = 'upload' | 'git' | 'upstream';
 
 export interface HelmChartVersion {
+  oci: boolean;
   version: string;
   appVersion: string;
   description: string;
@@ -15,6 +16,10 @@ export interface HelmChartVersion {
 }
 
 export interface HelmChart {
+  canManage?: boolean;
+  ociRepository?: string;
+  registrySpaceId?: string;
+  registryPublic: boolean;
   id: string;
   appId: string;
   /** Name in the JustApps index (may be an alias). */
@@ -41,6 +46,7 @@ export interface HelmAppState {
   enabled: boolean;
   repoUrl: string;
   appRepoUrl: string;
+  ociRepoUrl: string;
   requiresAuth: boolean;
   canManage: boolean;
   gitLinked: boolean;
@@ -83,6 +89,10 @@ async function json<T>(response: Response): Promise<T> {
 const quiet = { suppressServerErrorReport: true, cache: 'no-store' as const };
 
 export const helmApi = {
+  registryCharts: () => fetchApi('/helm/registry-charts', quiet).then(json<RegistryChartsState>),
+  registrySpaces: () => fetchApi('/spaces', quiet).then(json<Array<{ id: string; name: string; accepted: boolean }>>),
+  setRegistryVisibility: (chartId: string, value: boolean) => fetchApi(`/helm/registry-charts/${chartId}`, { ...quiet, method: 'PATCH', body: JSON.stringify({ public: value }) }).then(json<{ public: boolean }>),
+  link: (appId: string, chartId: string) => fetchApi(`/apps/${appId}/helm/link`, { ...quiet, method: 'POST', body: JSON.stringify({ chartId }) }).then(json<HelmAppState>),
   get: (appId: string) => fetchApi(`/apps/${appId}/helm`, quiet).then(json<HelmAppState>),
   upload: (appId: string, file: File, name?: string) => {
     const form = new FormData();
@@ -121,4 +131,24 @@ export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+}
+
+/** OCI uses a fixed /v2/ endpoint on the public host, independently of the HTTP index. */
+export function helmOCICommands(repoUrl: string, chart?: HelmChart) {
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  const host = new URL(repoUrl.replace(/^oci:/, "https:")).host;
+  const pushUrl = chart?.ociRepository ? `oci://${host}/${chart.ociRepository.split('/').slice(0, -1).join('/')}` : repoUrl;
+  const chartUrl = chart?.ociRepository ? `oci://${host}/${chart.ociRepository}` : `${repoUrl}/${chart?.sourceName}`;
+  const version = chart?.versions.find((item) => item.oci)?.version;
+  return {
+    login: `helm registry login ${quote(host)} --username '<benutzername>'`,
+    push: `helm push '<chart>-<version>.tgz' ${quote(pushUrl)}`,
+    pull: chart && version ? `helm pull ${quote(chartUrl)} --version ${quote(version)}` : null,
+  };
+}
+
+export interface RegistryChartsState {
+  charts: Array<Pick<HelmChart, 'id' | 'sourceName' | 'ociRepository' | 'registrySpaceId' | 'registryPublic'>>;
+  pushUrl: string;
+  registryHost: string;
 }

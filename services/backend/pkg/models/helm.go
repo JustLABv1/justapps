@@ -22,7 +22,11 @@ type HelmChart struct {
 	bun.BaseModel `bun:"table:app_helm_charts,alias:hc"`
 
 	ID                        uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()" json:"id"`
-	AppID                     string    `bun:"app_id,notnull" json:"appId"`
+	AppID                     string    `bun:"app_id,nullzero" json:"appId"`
+	RegistryOwnerID           uuid.UUID `bun:"registry_owner_id,type:uuid,nullzero" json:"-"`
+	RegistrySpaceID           uuid.UUID `bun:"registry_space_id,type:uuid,nullzero" json:"registrySpaceId,omitempty"`
+	RegistryPublic            bool      `bun:"registry_public,notnull,default:false" json:"registryPublic"`
+	OCIRepository             string    `bun:"oci_repository,nullzero" json:"ociRepository,omitempty"`
 	Name                      string    `bun:"name,notnull" json:"name"`
 	SourceName                string    `bun:"source_name,notnull,default:''" json:"sourceName"`
 	Source                    string    `bun:"source,notnull" json:"source"`
@@ -50,19 +54,22 @@ type HelmChart struct {
 type HelmChartVersion struct {
 	bun.BaseModel `bun:"table:app_helm_chart_versions,alias:hcv"`
 
-	ID          uuid.UUID      `bun:"id,pk,type:uuid,default:gen_random_uuid()" json:"id"`
-	ChartID     uuid.UUID      `bun:"chart_id,type:uuid,notnull" json:"chartId"`
-	Version     string         `bun:"version,notnull" json:"version"`
-	AppVersion  string         `bun:"app_version,notnull,default:''" json:"appVersion"`
-	Description string         `bun:"description,notnull,default:''" json:"description"`
-	Digest      string         `bun:"digest,notnull,default:''" json:"digest"`
-	SizeBytes   int64          `bun:"size_bytes,notnull,default:0" json:"sizeBytes"`
-	StoragePath string         `bun:"storage_path,notnull,default:''" json:"-"`
-	UpstreamURL string         `bun:"upstream_url,notnull,default:''" json:"-"`
-	Metadata    map[string]any `bun:"metadata,type:jsonb,notnull,default:'{}'" json:"metadata"`
-	Warnings    []string       `bun:"warnings,type:jsonb,notnull,default:'[]'" json:"warnings"`
-	CreatedAt   time.Time      `bun:"created_at,notnull,default:current_timestamp" json:"createdAt"`
-	UpdatedAt   time.Time      `bun:"updated_at,notnull,default:current_timestamp" json:"updatedAt"`
+	ID            uuid.UUID      `bun:"id,pk,type:uuid,default:gen_random_uuid()" json:"id"`
+	ChartID       uuid.UUID      `bun:"chart_id,type:uuid,notnull" json:"chartId"`
+	Version       string         `bun:"version,notnull" json:"version"`
+	AppVersion    string         `bun:"app_version,notnull,default:''" json:"appVersion"`
+	Description   string         `bun:"description,notnull,default:''" json:"description"`
+	Digest        string         `bun:"digest,notnull,default:''" json:"digest"`
+	SizeBytes     int64          `bun:"size_bytes,notnull,default:0" json:"sizeBytes"`
+	StoragePath   string         `bun:"storage_path,notnull,default:''" json:"-"`
+	UpstreamURL   string         `bun:"upstream_url,notnull,default:''" json:"-"`
+	OCIManifest   []byte         `bun:"oci_manifest,type:bytea" json:"-"`
+	OCIConfig     []byte         `bun:"oci_config,type:bytea" json:"-"`
+	OCIProvenance []byte         `bun:"oci_provenance,type:bytea" json:"-"`
+	Metadata      map[string]any `bun:"metadata,type:jsonb,notnull,default:'{}'" json:"metadata"`
+	Warnings      []string       `bun:"warnings,type:jsonb,notnull,default:'[]'" json:"warnings"`
+	CreatedAt     time.Time      `bun:"created_at,notnull,default:current_timestamp" json:"createdAt"`
+	UpdatedAt     time.Time      `bun:"updated_at,notnull,default:current_timestamp" json:"updatedAt"`
 }
 
 // HelmSettings is the singleton platform configuration for chart hosting.
@@ -84,12 +91,14 @@ type HelmSettings struct {
 // HelmChartResponse is a chart with its versions as the management API and
 // the app detail page show it.
 type HelmChartResponse struct {
+	CanManage bool `json:"canManage"`
 	HelmChart
 	PasswordConfigured bool                      `json:"passwordConfigured"`
 	Versions           []HelmChartVersionSummary `json:"versions"`
 }
 
 type HelmChartVersionSummary struct {
+	OCI         bool      `json:"oci"`
 	Version     string    `json:"version"`
 	AppVersion  string    `json:"appVersion"`
 	Description string    `json:"description"`
@@ -103,6 +112,7 @@ type HelmChartVersionSummary struct {
 type HelmAppResponse struct {
 	Enabled      bool                `json:"enabled"`
 	RepoURL      string              `json:"repoUrl"`
+	OCIRepoURL   string              `json:"ociRepoUrl"`
 	AppRepoURL   string              `json:"appRepoUrl"`
 	RequiresAuth bool                `json:"requiresAuth"`
 	CanManage    bool                `json:"canManage"`

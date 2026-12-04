@@ -19,7 +19,7 @@ import { useStoreName } from '@/context/SettingsContext';
 import { toast } from '@/lib/toast';
 import { ArrowRight, Bot, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import NextLink from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const EXPIRING_SOON_DAYS = 14;
 
@@ -79,36 +79,35 @@ function TokenRow({ token, onRevoke }: { token: UserToken; onRevoke: (token: Use
   );
 }
 
-function CreateTokenDialog({ create }: { create: (description: string, days: number) => Promise<string> }) {
-  const [open, setOpen] = useState(false);
+function CreateTokenDialog({ create, open, onOpenChange }: {
+  create: (description: string, days: number) => Promise<string>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const [token, setToken] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (open) return;
+    // Keep the reveal during the closing animation; cancel cleanup on reopening.
+    const timer = window.setTimeout(() => setToken(null), 300);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        // Cleared only once closed, so the token does not vanish while the dialog fades out.
-        if (!next) window.setTimeout(() => setToken(null), 300);
-      }}
+      dismissible={!pending}
+      onOpenChange={(next) => { if (!pending) onOpenChange(next); }}
     >
-      <Dialog.Trigger render={<Button />}>
-        <Plus />
-        Neues Token
-      </Dialog.Trigger>
       <Dialog.Content>
         {token ? (
           <>
-            <Dialog.Header title="Token erstellt" description="Trage es jetzt in deinen Agenten oder deine Integration ein." />
+            <Dialog.Header title="Token erstellt" description="Kopiere das Token jetzt für deine Integration, CI-Pipeline oder dein Skript." />
             <Dialog.Body>
               <TokenReveal token={token} />
             </Dialog.Body>
             <Dialog.Footer>
-              <Button variant="secondary" render={<NextLink href="/profil/mcp" />}>
-                <Bot />
-                MCP einrichten
-              </Button>
               <Dialog.Close render={<Button />}>Fertig</Dialog.Close>
             </Dialog.Footer>
           </>
@@ -131,8 +130,8 @@ function CreateTokenDialog({ create }: { create: (description: string, days: num
               />
             </Dialog.Body>
             <Dialog.Footer>
-              <Dialog.Close render={<Button variant="secondary" />}>Abbrechen</Dialog.Close>
-              <Button type="submit" form="create-token" loading={pending}>
+              <Dialog.Close render={<Button variant="secondary" disabled={pending} />}>Abbrechen</Dialog.Close>
+              <Button type="submit" form="create-token" loading={pending} disabled={pending}>
                 Token erstellen
               </Button>
             </Dialog.Footer>
@@ -146,6 +145,7 @@ function CreateTokenDialog({ create }: { create: (description: string, days: num
 export default function ProfilTokensPage() {
   const storeName = useStoreName();
   const { tokens, loading, error, reload, create, revoke } = useUserTokens();
+  const [createOpen, setCreateOpen] = useState(false);
   const [revokeCandidate, setRevokeCandidate] = useState<UserToken | null>(null);
 
   const isActive = (token: UserToken) => !token.disabled && (daysUntil(token.expires_at) ?? 1) > 0;
@@ -169,11 +169,11 @@ export default function ProfilTokensPage() {
         <div className="flex flex-col gap-1.5">
           <h2 className="text-xl font-semibold tracking-tight">API-Tokens</h2>
           <p className="max-w-2xl text-pretty text-muted-foreground">
-            Persönliche Schlüssel, mit denen Agenten und Skripte in deinem Namen auf {storeName} zugreifen.
+            Persönliche Zugriffsschlüssel für API-Aufrufe, CI/CD, Helm und andere Integrationen mit {storeName}.
           </p>
         </div>
         {/* With no tokens yet, the empty state below holds the only button. */}
-        {(loading || tokens.length > 0) && <CreateTokenDialog create={create} />}
+        {(loading || tokens.length > 0) && <Button onClick={() => setCreateOpen(true)}><Plus />Neues Token</Button>}
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
@@ -210,10 +210,10 @@ export default function ProfilTokensPage() {
               <div className="flex flex-col gap-1">
                 <h3 className="font-medium">Noch keine Tokens</h3>
                 <p className="max-w-sm text-sm text-muted-foreground">
-                  Erstelle ein Token, um einen Agenten über MCP oder ein eigenes Skript mit {storeName} zu verbinden.
+                  Erstelle ein Token für deine CI-Pipeline, Helm-Registry, Skripte oder andere Integrationen mit {storeName}.
                 </p>
               </div>
-              <CreateTokenDialog create={create} />
+              <Button onClick={() => setCreateOpen(true)}><Plus />Neues Token</Button>
             </Card>
           ) : (
             <>
@@ -255,7 +255,7 @@ export default function ProfilTokensPage() {
             </Card.Header>
             <Card.Content>
               <ul className="flex flex-col gap-3 text-sm text-muted-foreground">
-                <li>Ein Token pro Agent oder Gerät – dann kannst du gezielt eines widerrufen.</li>
+                <li>Ein Token pro Integration oder Gerät – dann kannst du gezielt eines widerrufen.</li>
                 <li>Wähle die kürzeste Laufzeit, die passt, und erneuere rechtzeitig.</li>
                 <li>Teile Tokens nie und lege sie nicht in Repositories ab.</li>
               </ul>
@@ -264,13 +264,23 @@ export default function ProfilTokensPage() {
           <Card size="sm">
             <Card.Header>
               <Card.Title className="flex items-center gap-2">
-                <Bot className="size-4 text-primary" />
-                Agent verbinden
+                <KeyRound className="size-4 text-primary" />
+                Token verwenden
               </Card.Title>
-              <Card.Description>Schritt für Schritt: Endpoint, Token und fertige Konfiguration.</Card.Description>
+              <Card.Description>Für API-Aufrufe, CI/CD, Helm und MCP.</Card.Description>
             </Card.Header>
-            <Card.Footer>
-              <Button variant="secondary" size="sm" render={<NextLink href="/profil/mcp" />}>
+            <Card.Content>
+              <p className="text-sm text-muted-foreground">
+                Bei API-Aufrufen nutzt du das Token als Bearer-Token. Beim Helm-Login verwendest du es als Passwort.
+              </p>
+            </Card.Content>
+            <Card.Footer className="flex-wrap gap-2">
+              <Button variant="secondary" size="sm" render={<NextLink href="/profil/charts" />}>
+                Helm-Charts
+                <ArrowRight />
+              </Button>
+              <Button variant="ghost" size="sm" render={<NextLink href="/profil/mcp" />}>
+                <Bot />
                 MCP einrichten
                 <ArrowRight />
               </Button>
@@ -279,11 +289,14 @@ export default function ProfilTokensPage() {
         </aside>
       </div>
 
+      {/* Remains mounted when the first token replaces the empty state. */}
+      <CreateTokenDialog create={create} open={createOpen} onOpenChange={setCreateOpen} />
+
       <AlertDialog open={!!revokeCandidate} onOpenChange={(open) => { if (!open) setRevokeCandidate(null); }}>
         <AlertDialog.Content tone="destructive">
           <AlertDialog.Title>„{revokeCandidate?.description}“ widerrufen?</AlertDialog.Title>
           <AlertDialog.Description>
-            Das Token wird sofort ungültig. Agenten, die es nutzen, können danach nicht mehr auf {storeName} zugreifen.
+            Das Token wird sofort ungültig. Integrationen, die es nutzen, können danach nicht mehr auf {storeName} zugreifen.
           </AlertDialog.Description>
           <AlertDialog.Footer>
             <AlertDialog.Cancel>Abbrechen</AlertDialog.Cancel>

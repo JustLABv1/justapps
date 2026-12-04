@@ -1,0 +1,148 @@
+---
+title: Helm-Hosting und OCI-Registry
+description: Konfiguration, Zugriffsregeln, Adminübersicht, Speicher, Proxy-Routing und Migrationen des Chart-Hostings.
+---
+
+JustApps hostet Helm-Charts über eine OCI-Registry und einen klassischen HTTP-Index. Die vollständigen Nutzerabläufe für Push, Pull, Installation, CI und Verknüpfung stehen unter [Helm-Charts veröffentlichen und beziehen](/app-creators/helm-charts).
+
+Dies ist die Registry für Charts Ihrer Apps. Die [Helm-Deployment-Anleitung](/admin/deployment/helm) beschreibt dagegen die Installation der JustApps-Plattform selbst.
+
+## Aktivierung und Einstellungen
+
+Öffnen Sie **Verwaltung → Integrationen → Helm**. Einstellungen liegen in PostgreSQL und können administrativ über `GET /api/v1/settings/helm` beziehungsweise `PUT /api/v1/settings/helm` gelesen oder geändert werden. Die API benötigt ein Token mit Administratorrechten.
+
+| Einstellung                    | Standard      | Bedeutung                                                                                                                                       |
+| ------------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Aktiviert                      | `true`        | Schaltet Chart-Repository und Registry-Zugriffe frei                                                                                            |
+| Öffentliche Basis-URL          | Leer          | Externe Basis wie `https://apps.example.com`; ohne `/api/v1/helm`. Leer verwendet Host und Schema des Requests beziehungsweise Forwarded-Header |
+| HTTP-/HTTPS-Proxy und No-Proxy | Leer          | Ausgehender Zugriff auf Upstream-Quellen; Proxy-Umgebungsvariablen werden ebenfalls berücksichtigt                                              |
+| Private Netzwerke erlauben     | `false`       | Erlaubt bewusst konfigurierte interne Upstreams; die Zieladressprüfung bleibt aktiv                                                             |
+| Maximale Upload-Größe          | `10` MB       | Zulässiger Konfigurationsbereich: 1–500 MB; gilt auch für OCI-Blob-Uploads                                                                      |
+| Upstream-Abgleich              | `360` Minuten | `0` deaktiviert den periodischen Abgleich; maximal 10080 Minuten                                                                                |
+
+Der Upstream-Proxy betrifft **ausgehende** Downloads des Backends. Er ersetzt nicht das **eingehende** Reverse-Proxy-Routing für Helm-Clients.
+
+## Namespaces und Zugriff
+
+| Namespace                     | Zweck                                          | Verwaltung                                                   | Download                                                        |
+| ----------------------------- | ---------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------- |
+| `charts/NAME`                 | Persönliches Chart, auch ohne App              | Besitzer und Administratoren                                 | Zunächst privat; vor einer App-Verknüpfung öffentlich schaltbar |
+| `spaces/SPACE_ID/charts/NAME` | Chart eines privaten Spaces                    | Akzeptierte Mitglieder, Space-Eigentümer und Administratoren | Durch Space-Mitgliedschaft geschützt                            |
+| `apps/APP_ID/NAME`            | Direkt zu einer bestehenden App veröffentlicht | Nach den Bearbeitungsrechten der App                         | Nach App-Sichtbarkeit                                           |
+
+Es gibt keinen eigenen Public-Space-Datensatz und keinen Namespace `spaces/public`. Der öffentliche Katalog entspricht Apps ohne Space-ID. Ein öffentliches Chart ohne App wird über `charts/NAME` veröffentlicht und anschließend unter **Profil → Helm-Charts** freigegeben.
+
+Ein erfolgreicher `helm registry login` weist nur die Identität nach. Er gewährt weder globale Schreibrechte noch die Übernahme fremder öffentlicher Charts. Änderungen an Benutzerstatus, Token und Space-Mitgliedschaft wirken auf weitere Requests. Die globale Anmeldepflicht des App-Stores gilt auch für öffentliche Downloads.
+
+Unabhängige persönliche und Space-Charts behalten nach einer App-Verknüpfung Besitzer und OCI-Adresse. Downloads berücksichtigen dann auch die App-Sichtbarkeit. Space-Charts dürfen ausschließlich innerhalb desselben Spaces verknüpft werden; eine Veröffentlichung der App hebt deren Space-Schutz nicht auf.
+
+## Was sehen Administratoren derzeit?
+
+Unter **Profil → Helm-Charts** sehen Administratoren alle **noch nicht mit einer App verknüpften Registry-Charts**, auch von anderen Benutzern und Spaces. Die Ansicht zeigt die OCI-Adresse, den Bereich persönlich/Space und die Freigabe. Dort können Administratoren persönliche, unverknüpfte Charts öffentlich oder privat schalten.
+
+Diese Liste ist **kein vollständiges Inventar**:
+
+- Bereits verknüpfte Registry-Charts und direkt appgebundene Charts werden dort nicht aufgeführt.
+- Git-, Upstream- und klassische Datei-Uploads werden in der jeweiligen App verwaltet.
+- Eine zentrale Admin-Tabelle mit sämtlichen Charts, Besitzern, aufgelösten Space-Namen, Apps, Versionen und Speicherorten ist derzeit nicht implementiert.
+
+Die API `GET /api/v1/helm/registry-charts` hat dieselbe Begrenzung auf unverknüpfte Registry-Charts. `GET /api/v1/apps/APP_ID/helm` liefert Charts und Versionen einer konkreten App im Rahmen der vorhandenen App-/Space-Zugriffsregeln. Auch der klassische `index.yaml` ist eine sichtbarkeitsgefilterte Download-Liste und kein vollständiges Admin-Inventar.
+
+## Reverse-Proxy und Ingress
+
+OCI-Clients verwenden **`/v2/` direkt am Registry-Host**. `/api/v1/helm` allein reicht für `helm push` nicht aus.
+
+| Öffentlicher Pfad           | Backend-Funktion                                          |
+| --------------------------- | --------------------------------------------------------- |
+| `/v2/` und `/v2/...`        | OCI-Login, Blobs, Manifeste und Tags                      |
+| `/api/v1/helm/...`          | Klassischer Index, Downloads und Registry-Verwaltungs-API |
+| `/api/v1/apps/.../helm/...` | Appbezogene Chart-Verwaltung                              |
+
+Die mitgelieferte Compose-Nginx-Konfiguration und die Standard-Ingress-Pfade enthalten die OCI-Route. Bei eigenen Helm-Ingress-Pfaden ergänzen Sie:
+
+```yaml
+ingress:
+  hosts:
+    - host: apps.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+        - path: /api/v1
+          pathType: Prefix
+          backend: true
+        - path: /v2
+          pathType: Prefix
+          backend: true
+        - path: /docs
+          pathType: Prefix
+          docs: true
+```
+
+Das Beispiel setzt die Pfadliste für einen Host vollständig; übernehmen Sie zusätzlich benötigte Pfade Ihrer Installation, etwa `/metrics`. Details zum Ingress stehen in der [Deployment-Anleitung](/admin/deployment/helm).
+
+Erhalten Sie `Authorization`, `Content-Type`, Query-Parameter und die Antwort-Header `Location`, `Range` und `Docker-Content-Digest`. OCI-Uploads benötigen unter anderem `POST`, `PATCH` und `PUT`; nur `GET` und `POST` zu erlauben reicht nicht. Host und Schema müssen über die Proxy-Header zur extern sichtbaren Adresse passen, einschließlich eines abweichenden öffentlichen Ports.
+
+Proxy-/Ingress-Body-Limits müssen mindestens der gewünschten Upload-Größe entsprechen. Die mitgelieferte Compose-Konfiguration setzt beispielsweise `client_max_body_size 50m`; ein höheres JustApps-Limit erhöht diesen Proxy-Wert nicht automatisch. Verwenden Sie HTTPS mit einem für die Clients vertrauenswürdigen Zertifikat. `--plain-http` ist nur für lokale HTTP-Tests gedacht.
+
+## Speicherung und mehrere Backend-Instanzen
+
+Chart-Metadaten, Versionen, ursprüngliche OCI-Manifeste, OCI-Konfiguration und Provenienzdateien liegen in PostgreSQL. Die `.tgz`-Pakete liegen unter `charts/` im konfigurierten Backend-Datenverzeichnis. Unfertige Uploads und zwischengespeicherte Upload-Blobs liegen unter `oci-staging/`.
+
+Alle Backend-Instanzen müssen **dieselbe Datenbank und dasselbe gemeinsam beschreibbare persistente Datenverzeichnis** verwenden. Das Dateisystem muss die verwendeten Dateisperren unterstützen. Mehrere Instanzen mit jeweils eigenem lokalen Datenverzeichnis können einander nicht zuverlässig bei Chunk-Uploads oder Downloads vertreten.
+
+Berücksichtigen Sie sowohl PostgreSQL als auch das persistente Datenverzeichnis in Ihrer betrieblichen Sicherung. Ein Datenbank-Dump allein enthält die Paketdateien nicht.
+
+## Limits und Bereinigung
+
+| Grenze                             | Verhalten                                                                       |
+| ---------------------------------- | ------------------------------------------------------------------------------- |
+| Paket-/Blob-Größe                  | Konfiguriertes Upload-Limit; vorgeschaltete Proxy-Limits gelten zusätzlich      |
+| OCI-Manifest                       | Höchstens 1 MiB                                                                 |
+| OCI-Konfiguration                  | Höchstens 1 MiB                                                                 |
+| OCI-Provenienzdatei                | Höchstens 1 MiB                                                                 |
+| Temporäre Upload-Objekte           | Höchstens 64 pro Benutzer-, Space- oder direkt appgebundenem Upload-Bereich     |
+| Ablauf temporärer Daten            | Nach einer Stunde; Bereinigung alle 15 Minuten und während weiterer Uploads     |
+| Manuell gestarteter Chart-Abgleich | Eigenes Hintergrund-Zeitlimit von fünf Minuten; unabhängig von der HTTP-Anfrage |
+
+Temporäre Objekte umfassen Upload-Sitzungen und bereits hochgeladene, noch temporär vorgehaltene Blobs; ein Push kann mehrere davon verwenden. Ein `429` bedeutet daher nicht „64 veröffentlichte Charts“. Die Bereinigung entfernt keine veröffentlichten Paketdateien.
+
+Git- und Upstream-Abgleiche laufen im Hintergrund. Das Anlegen oder Ändern einer Quelle wartet nicht auf den gesamten Download. Der Editor lädt den Status nach; auch nach einem Abgleich-Timeout wird der Fehlerstatus mit einem eigenen kurzen Zeitbudget gespeichert.
+
+## Verknüpfung, Löschen und Versionswechsel
+
+- Neue Versionen eines unabhängig gestarteten Charts werden immer an dessen ursprünglichen persönlichen oder Space-Pfad gepusht.
+- Das Lösen einer App-Verknüpfung erhält die Pakete und die OCI-Adresse und setzt die Freigabe wieder auf privat.
+- Beim Löschen einer App werden unabhängig veröffentlichte Registry-Charts ebenfalls privat abgelöst; direkt appgebundene Charts werden mit der App entfernt.
+- Eine Space-Löschung entfernt die dem Space gehörenden Charts. Die Schutzregel beim Löschen einer App verschiebt ein Space-Chart nicht aus seinem Besitzer-Space heraus.
+- Eine ausdrücklich gelöschte Chart-Version ist anschließend weder über den klassischen Index noch über deren OCI-Manifest verfügbar. Bereits heruntergeladene Kopien bleiben beim Empfänger.
+- `helm uninstall` verändert nur Kubernetes-Releases, nicht den Registry-Speicher.
+
+OCI-DELETE für veröffentlichte Manifeste ist nicht implementiert. Die Versionsverwaltung geschieht derzeit im App-Editor; für unverknüpfte Charts gibt es noch keine eigene Löschoberfläche.
+
+## Migrationen und Fehlerbehebung
+
+Beim Backend-Start werden Migrationen unter einer Migrationssperre ausgeführt, bevor die API startet:
+
+| Migration | Inhalt                                                                           |
+| --------- | -------------------------------------------------------------------------------- |
+| 72        | Helm-Charts, Versionen und Einstellungen                                         |
+| 73        | OCI-Manifest, Konfiguration und Provenienz-Speicherung                           |
+| 74        | Unabhängige Charts, Besitzer, Space-Zuordnung, Freigabe und sichere App-Ablösung |
+
+**`column hc.registry_owner_id does not exist`:** Das Backend erwartet Registry-Eigentumsfelder, die Datenbank hat aber noch nicht Migration 74 erhalten. Mit dem aktualisierten Backend neu starten und das Migrationsprotokoll prüfen. Eine bereits angewendete Migration 73 wird nicht erneut ausgeführt; die Registry-Erweiterung ist deshalb eine eigene Migration 74. Migrationseinträge müssen nicht manuell gelöscht werden.
+
+Bei einem Migrationsfehler prüfen Sie das konkrete PostgreSQL-Fehlerprotokoll, die verwendete Datenbank und die DDL-Rechte des Backend-Benutzers. Ein Neustart eines alten Images kann eine neuere Migration nicht nachliefern. Bei mehreren Instanzen muss die korrigierte Backend-Version überall ausgerollt werden.
+
+Weitere typische Fehler:
+
+| Fehler                                                               | Häufige Ursache                                                                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| HTML/Frontend-404 bei `/v2/`                                         | Fehlende Backend-Route am Reverse-Proxy                                                                       |
+| `401` trotz öffentlichem Chart                                       | Globale Katalog-Anmeldepflicht oder veraltete/falsche Registry-Zugangsdaten                                   |
+| `403` beim Push                                                      | Fehlende App-Rechte, fremder Besitzer oder nicht akzeptierte Space-Mitgliedschaft                             |
+| `413`                                                                | Chart-, Blob- oder Proxy-Limit überschritten                                                                  |
+| `429`                                                                | Upload-Bereich hat zu viele noch nicht abgelaufene temporäre Objekte                                          |
+| `context canceled` nach etwa 30 Sekunden beim Erstellen einer Quelle | Alte synchrone Backend-Version oder abgebrochener Request; aktuelle Version mit Hintergrundabgleich verwenden |
+| Paket funktioniert nur auf einzelnen Backend-Instanzen               | Datenverzeichnis nicht gemeinsam verfügbar                                                                    |
+
+Die Registry unterstützt Helm-Charts samt optionaler Provenienz, keine Container-Images, OCI-Indizes oder allgemeinen OCI-Artefakte. Upstream-Charts werden über den klassischen Helm-Index bereitgestellt, nicht automatisch als OCI-Spiegel veröffentlicht.

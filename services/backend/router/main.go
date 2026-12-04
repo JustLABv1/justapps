@@ -1,8 +1,11 @@
 package router
 
 import (
+	"context"
 	"justapps-backend/config"
+	"justapps-backend/functions/helmoci"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -34,6 +37,7 @@ func StartRouter(db *bun.DB, port int, config *config.RestfulConf) *http.Server 
 
 	router.Use(cors.New(corsConfig))
 	Metrics(router, db)
+	RegisterHelmOCI(router, db)
 
 	v1 := router.Group("/api/v1")
 	{
@@ -57,6 +61,22 @@ func StartRouter(db *bun.DB, port int, config *config.RestfulConf) *http.Server 
 		Handler: router,
 	}
 
+	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
+	server.RegisterOnShutdown(stopCleanup)
+	go func() {
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		for {
+			if err := helmoci.CleanupStaging(filepath.Join(config.DataPath, "oci-staging")); err != nil {
+				log.WithError(err).Warn("OCI staging cleanup failed")
+			}
+			select {
+			case <-cleanupCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	go func() {
 		log.Info("Starting Router on port ", strconv.Itoa(port))
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

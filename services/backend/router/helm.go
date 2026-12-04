@@ -23,9 +23,13 @@ func RegisterHelm(v1 *gin.RouterGroup, db *bun.DB) {
 		repo.GET("/charts/:name/:file", func(c *gin.Context) { apps.ServeHelmChartPackage(c, db) })
 	}
 
+	registryManage := v1.Group("/helm", middlewares.Auth(db))
+	registryManage.GET("/registry-charts", func(c *gin.Context) { apps.ListRegistryCharts(c, db) })
+	registryManage.PATCH("/registry-charts/:chartId", func(c *gin.Context) { apps.UpdateRegistryChart(c, db) })
 	v1.GET("/apps/:id/helm", middlewares.OptionalAuth(db), func(c *gin.Context) { apps.GetAppHelm(c, db) })
 	manage := v1.Group("/apps/:id/helm", middlewares.Auth(db))
 	{
+		manage.POST("/link", func(c *gin.Context) { apps.LinkRegistryChart(c, db) })
 		manage.POST("/upload", func(c *gin.Context) { apps.UploadAppHelmChart(c, db) })
 		manage.POST("/charts", func(c *gin.Context) { apps.CreateAppHelmChart(c, db) })
 		manage.PUT("/charts/:chartId", func(c *gin.Context) { apps.UpdateAppHelmChart(c, db) })
@@ -39,4 +43,11 @@ func RegisterHelm(v1 *gin.RouterGroup, db *bun.DB) {
 		settings.GET("", func(c *gin.Context) { platform.GetHelmSettings(c, db) })
 		settings.PUT("", func(c *gin.Context) { platform.UpdateHelmSettings(c, db) })
 	}
+}
+
+// RegisterHelmOCI must live at /v2/: OCI clients discover this fixed root.
+func RegisterHelmOCI(router *gin.Engine, db *bun.DB) {
+	group := router.Group("/v2", middlewares.HelmAuth(db))
+	group.Any("", func(c *gin.Context) { apps.ServeHelmOCI(c, db) })
+	group.Any("/*path", func(c *gin.Context) { apps.ServeHelmOCI(c, db) })
 }
