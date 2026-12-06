@@ -12,7 +12,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
 # Keep package managers and build headers out of the runtime layers.
-FROM alpine:3.24 AS runner
+FROM alpine:3.25 AS runner
 # Refresh preinstalled base packages as well as added runtime dependencies.
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates libstdc++ libatomic libcrypto3 libssl3 \
