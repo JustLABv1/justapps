@@ -38,7 +38,7 @@ COPY services/backend/ ./
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o justapps-backend
 
 # Stage 4: Create the final image
-FROM alpine:3.24 AS runner
+FROM alpine:3.25 AS runner
 WORKDIR /app
 
 # Refresh preinstalled base packages as well as added runtime dependencies.

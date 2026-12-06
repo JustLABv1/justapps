@@ -11,7 +11,7 @@ import (
 	"justapps-backend/pkg/models"
 
 	"github.com/Masterminds/semver/v3"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const sampleChartYAML = `apiVersion: v2
