@@ -12,7 +12,7 @@ Halte die erste Ebene in Umgebungsvariablen, Kubernetes-Secrets oder einem Secre
 
 ## Backend-Konfigurationsdatei
 
-In Container-Deployments liest das Backend `/etc/justapps/config.yaml`. Aus dem Quellcode kannst du mit `--config services/backend/config/config.yaml` oder einem anderen expliziten Pfad starten.
+In Container-Deployments liest das Backend `/etc/justapps/config.yaml`, sofern vorhanden; andernfalls startet es nur mit Umgebungsvariablen und Standardwerten. Aus dem Quellcode kannst du mit `--config services/backend/config/config.yaml` oder einem anderen expliziten Pfad starten — ein per `--config` angegebener Pfad muss existieren.
 
 ```yaml
 log_level: info # debug | info | warn | error
@@ -100,7 +100,7 @@ Wenn Frontend und API unterschiedliche Origins verwenden, trage die exakte Front
 
 ## Reihenfolge der Konfiguration
 
-- Compose mountet `deploy/compose/backend.config.yaml` und ergänzt deploymentspezifische Werte über Umgebungsvariablen.
+- Compose konfiguriert das Backend ausschließlich über Umgebungsvariablen; standardmäßig wird keine Konfigurationsdatei gemountet.
 - Helm rendert die Backend-ConfigMap aus `values.yaml` und injiziert Secrets über die konfigurierten Secret-Referenzen.
 - Umgebungsvariablen überschreiben Werte aus der Backend-YAML-Datei.
 - Plattform-Einstellungen liegen in PostgreSQL und werden von Administratoren über `PUT /api/v1/settings` geändert.
