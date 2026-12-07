@@ -24,7 +24,9 @@ import (
 const version string = "2.1.3"
 
 var (
-	configFile = kingpin.Flag("config", "Config file").Short('c').Default("/etc/justapps/config.yaml").String()
+	configFileSet bool
+	configFile    = kingpin.Flag("config", "Optional config file. Settings can also be provided via BACKEND_* environment variables.").
+			Short('c').Default("/etc/justapps/config.yaml").IsSetByUser(&configFileSet).String()
 )
 
 func logging(logLevel string) {
@@ -51,14 +53,22 @@ func main() {
 
 	log.Info("Starting JustApps API. Version: ", version)
 
-	// Check if config file exists
-	if _, err := os.Stat(*configFile); os.IsNotExist(err) {
-		log.Fatal("Config file not found.")
-		return
+	// The config file is optional: without it, settings come from BACKEND_*
+	// environment variables and built-in defaults. A path passed explicitly
+	// via --config must exist.
+	path := *configFile
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if configFileSet {
+			log.Fatal("Config file not found: ", path)
+			return
+		}
+		log.Info("No config file at ", path, ", using environment variables and defaults")
+		path = ""
+	} else {
+		log.Info("Loading Config File: ", path)
 	}
 
-	log.Info("Loading Config File: ", *configFile)
-	err := config.GetInstance().LoadConfig(*configFile)
+	err := config.GetInstance().LoadConfig(path)
 	if err != nil {
 		log.Fatal("Failed to load config file", err)
 		return

@@ -152,6 +152,6 @@ docker run -d \
   ghcr.io/JustLABv1/justapps:latest
 ```
 
-The backend config must be mounted at `/etc/justapps/config.yaml`. The monolith starts the docs server internally and the frontend rewrite makes `/docs` available through port `3000`; map port `3001` as well only when direct documentation access is needed.
+The backend config file is optional: without `/etc/justapps/config.yaml` the backend uses the `BACKEND_*` environment variables and built-in defaults. Mount a file (with an absolute host path) only for settings that have no environment variable. The monolith starts the docs server internally and the frontend rewrite makes `/docs` available through port `3000`; map port `3001` as well only when direct documentation access is needed.
 
 For all backend and frontend variables, see [Runtime configuration and secrets](../configuration).

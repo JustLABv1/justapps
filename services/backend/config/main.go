@@ -90,13 +90,17 @@ func GetInstance() *ConfigurationManager {
 	return instance
 }
 
-// LoadConfig initializes the configuration from file and environment
+// LoadConfig initializes the configuration from file and environment.
+// An empty configFile skips the file and uses environment variables and
+// defaults only.
 func (cm *ConfigurationManager) LoadConfig(configFile string) error {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
 	// Set up Viper
-	cm.viper.SetConfigFile(configFile)
+	if configFile != "" {
+		cm.viper.SetConfigFile(configFile)
+	}
 	cm.viper.SetEnvPrefix("BACKEND")
 	cm.viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	cm.viper.AutomaticEnv()
@@ -133,8 +137,10 @@ func (cm *ConfigurationManager) LoadConfig(configFile string) error {
 	}
 
 	// Read configuration file
-	if err := cm.viper.ReadInConfig(); err != nil {
-		return fmt.Errorf("failed to read config file: %w", err)
+	if configFile != "" {
+		if err := cm.viper.ReadInConfig(); err != nil {
+			return fmt.Errorf("failed to read config file: %w", err)
+		}
 	}
 
 	// Create new config instance
