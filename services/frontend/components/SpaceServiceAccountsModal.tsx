@@ -116,26 +116,34 @@ export function SpaceServiceAccountsModal({
   const host = registryHost || "<host>";
   const repoUrl = `${typeof window === "undefined" ? "https:" : window.location.protocol}//${host}/api/v1/helm`;
   const ociUrl = `oci://${host}/spaces/${space.id}/charts`;
-  const gitlabCI = `publish-chart:
+  // Long values live in variables so every line fits the dialog.
+  const gitlabCI = `# JUSTAPPS_HELM_TOKEN als geschützte, maskierte CI/CD-Variable hinterlegen
+publish-chart:
   image:
     name: alpine/helm
     entrypoint: [""]
+  variables:
+    REGISTRY: ${host}
+    CHARTS: ${ociUrl}
   script:
-    # JUSTAPPS_HELM_TOKEN: geschützte, maskierte CI/CD-Variable mit dem Token
-    - echo "$JUSTAPPS_HELM_TOKEN" | helm registry login ${host} --username ci --password-stdin
-    - helm package ./chart
-    - helm push ./*.tgz ${ociUrl}`;
-  const pullCommands = `# Klassisches Helm-Repository (z. B. für JustCD)
-helm repo add justapps ${repoUrl} --username ci --password "$JUSTAPPS_HELM_TOKEN"
-helm search repo justapps
+    - printf '%s' "$JUSTAPPS_HELM_TOKEN" |
+        helm registry login "$REGISTRY" --username ci --password-stdin
+    - helm package ./chart --destination ./dist
+    - helm push ./dist/*.tgz "$CHARTS"`;
+  const repoCommands = `# Klassisches Helm-Repository, z. B. für JustCD
+helm repo add justapps ${repoUrl} \\
+  --username ci --password "$JUSTAPPS_HELM_TOKEN"
+helm search repo justapps`;
+  const ociCommands = `printf '%s' "$JUSTAPPS_HELM_TOKEN" |
+  helm registry login ${host} --username ci --password-stdin
 
-# OCI
-helm pull ${ociUrl}/<chart> --version <version>`;
+CHARTS=${ociUrl}
+helm pull "$CHARTS/<chart>" --version <version>`;
 
   return (
     <>
       <Dialog open onOpenChange={(open) => { if (!saving) onOpenChange(open); }}>
-        <Dialog.Content size="lg">
+        <Dialog.Content size="lg" className="max-w-3xl">
           <Dialog.Header
             title="Service Accounts"
             description={<>Zugänge für CI-Pipelines und Deployment-Werkzeuge. Sie gehören <strong className="font-medium text-foreground">{space.name}</strong>, nicht einer Person, und können nur Helm-Charts dieses Spaces lesen oder veröffentlichen.</>}
@@ -147,24 +155,24 @@ helm pull ${ociUrl}/<chart> --version <version>`;
                 <Alert.Title>{error}</Alert.Title>
               </Alert>
             )}
-            {issued && (
-              <Alert tone="success">
-                <Alert.Icon />
-                <Alert.Title>Token für „{issued.serviceAccount.name}“</Alert.Title>
-                <Alert.Description>
-                  <div className="flex flex-col gap-3 pt-1">
-                    <span>Kopieren Sie das Token jetzt. Es wird nicht noch einmal angezeigt.</span>
-                    <CodeBlock code={issued.token} label="Token" />
-                    {issued.serviceAccount.access === "push" ? (
-                      <CodeBlock code={gitlabCI} label="GitLab CI" filename=".gitlab-ci.yml" language="yaml" />
-                    ) : null}
-                    <CodeBlock code={pullCommands} label="Charts abrufen" filename="Terminal" language="bash" />
-                    <Button variant="secondary" size="sm" className="self-start" onClick={() => setIssued(null)}>Ausblenden</Button>
-                  </div>
-                </Alert.Description>
-              </Alert>
-            )}
-            {loading ? (
+            {issued ? (
+              <div className="flex flex-col gap-4">
+                <Alert variant="plain" tone="success">
+                  <Alert.Icon />
+                  <Alert.Title>Token für „{issued.serviceAccount.name}“ erstellt</Alert.Title>
+                  <Alert.Description>Kopieren Sie das Token jetzt. Es wird nicht noch einmal angezeigt.</Alert.Description>
+                </Alert>
+                <CodeBlock code={issued.token} label="Token" />
+                {issued.serviceAccount.access === "push" && (
+                  <CodeBlock code={gitlabCI} label="GitLab CI" filename=".gitlab-ci.yml" language="yaml" />
+                )}
+                <CodeBlock code={repoCommands} label="Helm-Repository" filename="Helm-Repository" language="bash" />
+                <CodeBlock code={ociCommands} label="OCI-Registry" filename="OCI-Registry" language="bash" />
+                <p className="text-xs text-muted-foreground">
+                  Der Benutzername ist beliebig, das Token ist das Passwort. Ersetzen Sie <code className="font-mono">&lt;chart&gt;</code> und <code className="font-mono">&lt;version&gt;</code> durch Ihre Werte.
+                </p>
+              </div>
+            ) : loading ? (
               <p role="status" className="py-6 text-center text-sm text-muted-foreground">Service Accounts werden geladen …</p>
             ) : (
               <>
@@ -227,7 +235,7 @@ helm pull ${ociUrl}/<chart> --version <version>`;
                     });
                   }}
                 >
-                  <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_13rem_8rem]">
+                  <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_14rem_9rem]">
                     <Field>
                       <Field.Label required>Name</Field.Label>
                       <Input required value={name} maxLength={64} placeholder="gitlab-ci" onChange={(event) => setName(event.target.value)} />
@@ -263,7 +271,11 @@ helm pull ${ociUrl}/<chart> --version <version>`;
             )}
           </Dialog.Body>
           <Dialog.Footer>
-            <Dialog.Close render={<Button variant="secondary" disabled={saving} />}>Fertig</Dialog.Close>
+            {issued ? (
+              <Button variant="secondary" onClick={() => setIssued(null)}>Zur Übersicht</Button>
+            ) : (
+              <Dialog.Close render={<Button variant="secondary" disabled={saving} />}>Fertig</Dialog.Close>
+            )}
           </Dialog.Footer>
         </Dialog.Content>
       </Dialog>
