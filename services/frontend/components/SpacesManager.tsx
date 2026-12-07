@@ -13,6 +13,7 @@ import { Pagination } from "@/components/panelui/pagination";
 import { Spinner } from "@/components/panelui/spinner";
 import {
   ArrowUpRight,
+  Bot,
   FolderLock,
   MoreHorizontal,
   Pencil,
@@ -28,6 +29,7 @@ import NextLink from "next/link";
 import { SpaceGroupMappingsModal } from "@/components/SpaceGroupMappingsModal";
 import { SpaceOwnerModal } from "@/components/SpaceOwnerModal";
 import { SpaceMembersModal } from "@/components/SpaceMembersModal";
+import { SpaceServiceAccountsModal } from "@/components/SpaceServiceAccountsModal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuth } from "@/context/AuthContext";
 import { Permission, hasPermission, canOverseeSpaces } from "@/lib/permissions";
@@ -75,6 +77,7 @@ export function SpacesManager({ adminMode = false }: { adminMode?: boolean }) {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [groupSpace, setGroupSpace] = useState<Space | null>(null);
   const [memberSpace, setMemberSpace] = useState<Space | null>(null);
+  const [serviceAccountSpace, setServiceAccountSpace] = useState<Space | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -307,7 +310,7 @@ export function SpacesManager({ adminMode = false }: { adminMode?: boolean }) {
             <ul className="divide-y">
               {accepted.map((space) => {
                 const owner = space.ownerId === user.id;
-                const showMenu = owner || [Permission.ManageSpaces, Permission.ManageSpaceGroups, Permission.TransferSpaceOwnership, Permission.DeleteSpaces].some(permitted);
+                const showMenu = owner || [Permission.ManageSpaces, Permission.ManageSpaceGroups, Permission.ManageSpaceMembers, Permission.TransferSpaceOwnership, Permission.DeleteSpaces].some(permitted);
                 return (
                   <li key={space.id} className="flex flex-wrap items-center gap-4 px-5 py-4">
                     <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><FolderLock className="size-5" /></span>
@@ -358,6 +361,9 @@ export function SpacesManager({ adminMode = false }: { adminMode?: boolean }) {
                             {ownsOr(space, Permission.ManageSpaceGroups) && (
                               <Menu.Item onClick={() => { setError(""); setGroupSpace(space); }}><ShieldCheck />Gruppenzugriff</Menu.Item>
                             )}
+                            {ownsOr(space, Permission.ManageSpaceMembers) && (
+                              <Menu.Item onClick={() => { setError(""); setServiceAccountSpace(space); }}><Bot />Service Accounts</Menu.Item>
+                            )}
                             {permitted(Permission.TransferSpaceOwnership) && (
                               <Menu.Item onClick={() => { setError(""); setOwnerSpace(space); }}><UserRoundCog />Eigentümer ändern</Menu.Item>
                             )}
@@ -404,6 +410,9 @@ export function SpacesManager({ adminMode = false }: { adminMode?: boolean }) {
       )}
       {groupSpace && (
         <SpaceGroupMappingsModal key={groupSpace.id} space={groupSpace} onOpenChange={(open) => { if (!open) setGroupSpace(null); }} />
+      )}
+      {serviceAccountSpace && (
+        <SpaceServiceAccountsModal key={serviceAccountSpace.id} space={serviceAccountSpace} onOpenChange={(open) => { if (!open) setServiceAccountSpace(null); }} />
       )}
       {memberSpace && (
         <SpaceMembersModal

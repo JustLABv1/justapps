@@ -108,7 +108,9 @@ func buildHelmAppResponse(c *gin.Context, db *bun.DB, app models.Apps, canManage
 		if err != nil {
 			return models.HelmAppResponse{}, err
 		}
-		if chart.RegistrySpaceID != uuid.Nil && !registryManage {
+		// Space charts stay private while the app is in a Space; after the app
+		// is published they are shown like the app, but managed by the Space.
+		if chart.RegistrySpaceID != uuid.Nil && !registryManage && app.SpaceID != nil {
 			continue
 		}
 

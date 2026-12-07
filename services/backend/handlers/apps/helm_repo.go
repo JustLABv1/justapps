@@ -18,12 +18,49 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// helmViewer is the caller of a Helm repository endpoint.
+// helmViewer is the caller of a Helm repository endpoint: a user, a Space
+// service account or an anonymous client.
 type helmViewer struct {
-	id        uuid.UUID
-	role      string
-	hasViewer bool
-	editorIDs map[string]struct{}
+	id             uuid.UUID
+	role           string
+	hasViewer      bool
+	editorIDs      map[string]struct{}
+	serviceAccount *models.SpaceServiceAccount
+}
+
+// serviceAccountViewer sees what a member of its Space sees. It has no role
+// and owns nothing, so it never gets personal charts or app edit rights.
+func serviceAccountViewer(account models.SpaceServiceAccount) helmViewer {
+	return helmViewer{
+		id:             account.ID,
+		hasViewer:      true,
+		editorIDs:      map[string]struct{}{"space:" + account.SpaceID.String(): {}},
+		serviceAccount: &account,
+	}
+}
+
+// canPush reports whether the caller's credentials allow publishing at all.
+// Users are limited by their app and chart rights only.
+func (viewer helmViewer) canPush() bool {
+	return viewer.serviceAccount == nil || viewer.serviceAccount.CanPush()
+}
+
+// auditActor is the audit log identity of the caller.
+func (viewer helmViewer) auditActor() string {
+	if viewer.serviceAccount != nil {
+		return "service-account:" + viewer.serviceAccount.ID.String()
+	}
+	return viewer.id.String()
+}
+
+// helmServiceAccount returns the service account HelmAuth authenticated.
+func helmServiceAccount(c *gin.Context) (models.SpaceServiceAccount, bool) {
+	value, exists := c.Get(middlewares.HelmServiceAccountKey)
+	if !exists {
+		return models.SpaceServiceAccount{}, false
+	}
+	account, ok := value.(models.SpaceServiceAccount)
+	return account, ok
 }
 
 // loadHelmViewer checks that chart hosting is on and the caller may use the
@@ -40,6 +77,9 @@ func loadHelmViewer(c *gin.Context, db *bun.DB) (helmViewer, models.HelmSettings
 		return helmViewer{}, settings, false
 	}
 
+	if account, ok := helmServiceAccount(c); ok {
+		return serviceAccountViewer(account), settings, true
+	}
 	viewer := helmViewer{editorIDs: map[string]struct{}{}}
 	viewer.id, viewer.role, viewer.hasViewer = getViewerContext(c)
 	if !viewer.hasViewer {
@@ -118,7 +158,8 @@ func helmAppRepoURL(repoURL, appID string) string {
 // canViewChart applies the same read rule as the OCI registry. A chart
 // without an app is visible to its managers and, when it is a public
 // personal chart, to everyone who may use the store. A chart with an app
-// follows the app's visibility; Space charts additionally need Space access.
+// follows the app's visibility; a Space chart additionally needs Space access
+// while its app is still in a Space.
 func (viewer helmViewer) canViewChart(chart models.HelmChart, app *models.Apps) bool {
 	if chart.AppID == "" {
 		if chart.OCIRepository == "" {
@@ -130,7 +171,17 @@ func (viewer helmViewer) canViewChart(chart models.HelmChart, app *models.Apps) 
 	if app == nil || !viewer.canView(*app) {
 		return false
 	}
-	return chart.RegistrySpaceID == uuid.Nil || registryChartManager(viewer, chart.RegistryOwnerID, chart.RegistrySpaceID)
+	return viewer.canReadSpaceChart(chart, app)
+}
+
+// canReadSpaceChart decides whether a Space chart may be read. Its Space
+// manages it, but once its app is published (left the Space) everyone who
+// may see the app may read it. Managing and pushing stay with the Space.
+func (viewer helmViewer) canReadSpaceChart(chart models.HelmChart, app *models.Apps) bool {
+	if chart.RegistrySpaceID == uuid.Nil || registryChartManager(viewer, chart.RegistryOwnerID, chart.RegistrySpaceID) {
+		return true
+	}
+	return app != nil && chart.AppID != "" && app.ID == chart.AppID && app.SpaceID == nil && viewer.canView(*app)
 }
 
 // visibleCharts filters charts down to those the viewer can see.

@@ -24,6 +24,11 @@ func RegisterApps(router *gin.RouterGroup, db *bun.DB) {
 	spaces.POST("/:spaceId/invitations", func(c *gin.Context) { apps.InviteSpaceMember(c, db) })
 	spaces.POST("/:spaceId/accept", func(c *gin.Context) { apps.AcceptSpaceInvitation(c, db) })
 	spaces.DELETE("/:spaceId/members/:userId", func(c *gin.Context) { apps.RemoveSpaceMember(c, db) })
+	spaces.GET("/:spaceId/service-accounts", func(c *gin.Context) { apps.ListSpaceServiceAccounts(c, db) })
+	spaces.POST("/:spaceId/service-accounts", func(c *gin.Context) { apps.CreateSpaceServiceAccount(c, db) })
+	spaces.PATCH("/:spaceId/service-accounts/:accountId", func(c *gin.Context) { apps.UpdateSpaceServiceAccount(c, db) })
+	spaces.POST("/:spaceId/service-accounts/:accountId/rotate", func(c *gin.Context) { apps.RotateSpaceServiceAccount(c, db) })
+	spaces.DELETE("/:spaceId/service-accounts/:accountId", func(c *gin.Context) { apps.DeleteSpaceServiceAccount(c, db) })
 	appsGroup := router.Group("/apps")
 	{
 		appsGroup.GET("", middlewares.OptionalAuth(db), func(c *gin.Context) {
