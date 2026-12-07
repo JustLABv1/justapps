@@ -59,7 +59,7 @@ helm registry login "$REGISTRY" --username mein-name
 
 Der Login erhält nur den Host und gegebenenfalls den Port, weder `https://` noch einen Repository-Pfad. Er gibt keine zusätzlichen Push-Rechte auf fremde Apps oder Spaces. Rechte werden bei jedem Zugriff erneut geprüft.
 
-Für CI stellen Sie `JUSTAPPS_TOKEN` als Secret bereit:
+Für CI empfehlen sich [Service Accounts](#service-accounts-für-ci-und-deployments). Mit einem persönlichen Token stellen Sie `JUSTAPPS_TOKEN` als Secret bereit:
 
 ```bash
 printf '%s' "$JUSTAPPS_TOKEN" | helm registry login "$REGISTRY" \
@@ -73,6 +73,40 @@ helm registry logout "$REGISTRY"
 ```
 
 Für öffentliche OCI-Downloads ist kein Login nötig, wenn die Katalogeinstellungen anonymen Zugriff erlauben. Bei privaten Charts oder Spaces melden Sie sich zuerst an.
+
+## Service Accounts für CI und Deployments
+
+Für Pipelines und Deployment-Werkzeuge wie GitLab CI oder JustCD verwenden Sie statt eines persönlichen Tokens einen **Service Account** des Spaces. Er gehört dem Space, nicht einer Person: Er funktioniert weiter, wenn jemand das Team verlässt, und kann ausschließlich Helm-Repository und OCI-Registry verwenden, keine andere JustApps-API.
+
+Anlegen unter **Spaces → ⋯ → Service Accounts**. Das dürfen Eigentümer des Spaces und Personen mit dem Recht „Space-Mitglieder verwalten“. Das Token wird nur einmal angezeigt.
+
+| Zugriff | Darf                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------ |
+| `pull`  | Charts des Spaces, sichtbare Apps des Spaces und öffentliche Charts lesen (`helm repo add`, `helm pull`) |
+| `push`  | zusätzlich nach `oci://$REGISTRY/spaces/$SPACE_ID/charts` veröffentlichen, auch in mit Apps verknüpfte Space-Charts |
+
+Service Accounts haben keinen persönlichen Namensraum (`oci://$REGISTRY/charts`) und können nicht direkt nach `apps/<app-id>` pushen. Verknüpfen Sie ein Space-Chart stattdessen mit der App; weitere Pushes auf den Space-Pfad landen dann in der App.
+
+```yaml
+# .gitlab-ci.yml – JUSTAPPS_HELM_TOKEN als geschützte, maskierte Variable hinterlegen
+publish-chart:
+  image:
+    name: alpine/helm
+    entrypoint: [""]
+  script:
+    - printf '%s' "$JUSTAPPS_HELM_TOKEN" | helm registry login "$REGISTRY" --username ci --password-stdin
+    - helm package ./demo --destination ./dist
+    - helm push ./dist/*.tgz "oci://$REGISTRY/spaces/$SPACE_ID/charts"
+```
+
+Für ein Deployment-Werkzeug genügt meist ein `pull`-Account. Als Repository-Zugangsdaten tragen Sie einen beliebigen Benutzernamen und das Token als Passwort ein:
+
+```bash
+helm repo add justapps "https://$REGISTRY/api/v1/helm" --username ci --password "$JUSTAPPS_HELM_TOKEN"
+helm search repo justapps
+```
+
+Tokens können ein Ablaufdatum haben, lassen sich deaktivieren und erneuern. Beim Erneuern wird das alte Token sofort ungültig. Im Audit-Log erscheinen Pushes als `service-account:<id>`.
 
 ## Fall 1: persönliches Chart ohne App
 
@@ -110,6 +144,8 @@ helm pull "oci://$REGISTRY/spaces/$SPACE_ID/charts/demo" --version 1.0.0
 ```
 
 Charts gehören hier dem Space; der hochladende Benutzer wird als Ersteller protokolliert. Andere akzeptierte Mitglieder können ebenfalls neue Versionen pushen. Derselbe Chart-Name darf in unterschiedlichen Spaces vorkommen. Die vorhandenen JustApps-Spaces sind privat; diese Charts bleiben für Mitglieder geschützt.
+
+Ist das Chart mit einer App verknüpft und wird die App aus dem Space veröffentlicht, folgt das Chart beim Lesen der App: Wer die App sehen kann, findet das Chart in `helm search repo` und kann es ziehen. Verwaltet wird es weiterhin vom Space. Neue Versionen pushen Mitglieder und Service Accounts des Spaces wie bisher nach `oci://$REGISTRY/spaces/$SPACE_ID/charts`.
 
 ## Fall 4: direkt zu einer bestehenden App pushen
 
