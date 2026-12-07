@@ -23,10 +23,11 @@ import (
 
 const version string = "2.1.3"
 
+const defaultConfigFile = "/etc/justapps/config.yaml"
+
 var (
-	configFileSet bool
-	configFile    = kingpin.Flag("config", "Optional config file. Settings can also be provided via BACKEND_* environment variables.").
-			Short('c').Default("/etc/justapps/config.yaml").IsSetByUser(&configFileSet).String()
+	configFile = kingpin.Flag("config", "Optional config file. Settings can also be provided via BACKEND_* environment variables.").
+		Short('c').Default(defaultConfigFile).String()
 )
 
 func logging(logLevel string) {
@@ -54,11 +55,12 @@ func main() {
 	log.Info("Starting JustApps API. Version: ", version)
 
 	// The config file is optional: without it, settings come from BACKEND_*
-	// environment variables and built-in defaults. A path passed explicitly
-	// via --config must exist.
+	// environment variables and built-in defaults. A custom path passed via
+	// --config must exist; the default path may be missing even when passed
+	// explicitly (older images and Helm commands still pass it).
 	path := *configFile
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if configFileSet {
+		if path != defaultConfigFile {
 			log.Fatal("Config file not found: ", path)
 			return
 		}
