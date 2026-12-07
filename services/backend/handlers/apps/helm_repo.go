@@ -115,7 +115,25 @@ func helmAppRepoURL(repoURL, appID string) string {
 	return repoURL + "/apps/" + appID
 }
 
-// visibleCharts filters charts down to those whose app the viewer can see.
+// canViewChart applies the same read rule as the OCI registry. A chart
+// without an app is visible to its managers and, when it is a public
+// personal chart, to everyone who may use the store. A chart with an app
+// follows the app's visibility; Space charts additionally need Space access.
+func (viewer helmViewer) canViewChart(chart models.HelmChart, app *models.Apps) bool {
+	if chart.AppID == "" {
+		if chart.OCIRepository == "" {
+			return false
+		}
+		return registryChartManager(viewer, chart.RegistryOwnerID, chart.RegistrySpaceID) ||
+			(chart.RegistryPublic && chart.RegistrySpaceID == uuid.Nil)
+	}
+	if app == nil || !viewer.canView(*app) {
+		return false
+	}
+	return chart.RegistrySpaceID == uuid.Nil || registryChartManager(viewer, chart.RegistryOwnerID, chart.RegistrySpaceID)
+}
+
+// visibleCharts filters charts down to those the viewer can see.
 func visibleCharts(c *gin.Context, db *bun.DB, viewer helmViewer, charts []helmcharts.ChartWithVersions) ([]helmcharts.ChartWithVersions, error) {
 	if len(charts) == 0 {
 		return charts, nil
@@ -123,22 +141,27 @@ func visibleCharts(c *gin.Context, db *bun.DB, viewer helmViewer, charts []helmc
 	appIDs := make([]string, 0, len(charts))
 	seen := map[string]struct{}{}
 	for _, item := range charts {
+		if item.Chart.AppID == "" {
+			continue
+		}
 		if _, ok := seen[item.Chart.AppID]; !ok {
 			seen[item.Chart.AppID] = struct{}{}
 			appIDs = append(appIDs, item.Chart.AppID)
 		}
 	}
-	var appList []models.Apps
-	if err := db.NewSelect().Model(&appList).Where("id IN (?)", bun.In(appIDs)).Scan(c.Request.Context()); err != nil {
-		return nil, err
-	}
-	allowed := map[string]bool{}
-	for _, app := range appList {
-		allowed[app.ID] = viewer.canView(app)
+	apps := map[string]*models.Apps{}
+	if len(appIDs) > 0 {
+		var appList []models.Apps
+		if err := db.NewSelect().Model(&appList).Where("id IN (?)", bun.In(appIDs)).Scan(c.Request.Context()); err != nil {
+			return nil, err
+		}
+		for index := range appList {
+			apps[appList[index].ID] = &appList[index]
+		}
 	}
 	result := make([]helmcharts.ChartWithVersions, 0, len(charts))
 	for _, item := range charts {
-		if allowed[item.Chart.AppID] && (item.Chart.RegistrySpaceID == uuid.Nil || registryChartManager(viewer, item.Chart.RegistryOwnerID, item.Chart.RegistrySpaceID)) {
+		if viewer.canViewChart(item.Chart, apps[item.Chart.AppID]) {
 			result = append(result, item)
 		}
 	}
@@ -212,12 +235,14 @@ func ServeHelmChartPackage(c *gin.Context, db *bun.DB) {
 		helmNotVisible(c, viewer)
 		return
 	}
-	if chart.RegistrySpaceID != uuid.Nil && !registryChartManager(viewer, chart.RegistryOwnerID, chart.RegistrySpaceID) {
-		helmNotVisible(c, viewer)
-		return
+	var app *models.Apps
+	if chart.AppID != "" {
+		var loaded models.Apps
+		if err := db.NewSelect().Model(&loaded).Where("id = ?", chart.AppID).Scan(ctx); err == nil {
+			app = &loaded
+		}
 	}
-	var app models.Apps
-	if err := db.NewSelect().Model(&app).Where("id = ?", chart.AppID).Scan(ctx); err != nil || !viewer.canView(app) {
+	if !viewer.canViewChart(chart, app) {
 		helmNotVisible(c, viewer)
 		return
 	}
