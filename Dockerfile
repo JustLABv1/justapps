@@ -98,4 +98,4 @@ USER nextjs
 
 ENTRYPOINT ["/sbin/tini", "--"]
 
-CMD ["sh", "-c", "./justapps-backend --config /etc/justapps/config.yaml & PORT=3001 HOSTNAME=0.0.0.0 node /app/docs/server.js & node /app/server.js"]
+CMD ["sh", "-c", "./justapps-backend & PORT=3001 HOSTNAME=0.0.0.0 node /app/docs/server.js & node /app/server.js"]

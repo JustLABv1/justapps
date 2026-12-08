@@ -41,4 +41,4 @@ VOLUME [ "/etc/justapps", "/app/data" ]
 
 EXPOSE 8080
 
-CMD [ "/app/justapps-backend", "--config", "/etc/justapps/config.yaml" ]
+CMD [ "/app/justapps-backend" ]

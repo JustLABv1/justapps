@@ -35,9 +35,14 @@ services:
       BACKEND_DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-justapps}
       BACKEND_JWT_SECRET: ${BACKEND_JWT_SECRET:-change-me}
       BACKEND_REPOSITORY_PROVIDER_ENCRYPTION_SECRET: ${BACKEND_REPOSITORY_PROVIDER_ENCRYPTION_SECRET:-change-me}
+      BACKEND_LOG_LEVEL: ${BACKEND_LOG_LEVEL:-info}
+      # Comma-separated; empty allows http://localhost:3000 and http://127.0.0.1:3000.
+      BACKEND_CORS_ALLOWED_ORIGINS: ${BACKEND_CORS_ALLOWED_ORIGINS:-}
     volumes:
-      - ./backend.config.yaml:/etc/justapps/config.yaml:ro
       - uploads-data:/app/data
+      # Optional: mount a backend config file for settings without an
+      # environment variable. Environment variables still take precedence.
+      # - /absolute/path/to/config.yaml:/etc/justapps/config.yaml:ro
 
   frontend:
     image: ghcr.io/justlabv1/justapps:frontend${JUSTAPPS_VERSION:+-${JUSTAPPS_VERSION}}

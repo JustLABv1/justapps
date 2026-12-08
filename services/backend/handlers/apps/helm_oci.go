@@ -37,7 +37,8 @@ func ServeHelmOCI(c *gin.Context, db *bun.DB) {
 			helmoci.Error(c.Writer, 404, "NAME_UNKNOWN", "Helm is disabled")
 			return
 		}
-		if _, _, authenticated := getViewerContext(c); !authenticated {
+		_, isServiceAccount := helmServiceAccount(c)
+		if _, _, authenticated := getViewerContext(c); !authenticated && !isServiceAccount {
 			c.Header("WWW-Authenticate", middlewares.HelmRealm)
 			helmoci.Error(c.Writer, 401, "UNAUTHORIZED", "use a JustApps access token as the registry password")
 			return
@@ -65,6 +66,10 @@ func ServeHelmOCI(c *gin.Context, db *bun.DB) {
 	canWrite := false
 	if appID == "" {
 		store.repository, store.ownerID = repo, viewer.id
+		if viewer.serviceAccount != nil {
+			// Space charts a service account creates have no personal owner.
+			store.ownerID = uuid.Nil
+		}
 		var chart models.HelmChart
 		err := db.NewSelect().Model(&chart).Where("oci_repository = ?", repo).Scan(c.Request.Context())
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -105,7 +110,7 @@ func ServeHelmOCI(c *gin.Context, db *bun.DB) {
 			}
 			return
 		}
-		canWrite = canManage
+		canWrite = canManage && viewer.canPush()
 		appID = store.appID
 	}
 	writing := (c.Request.Method != "GET" && c.Request.Method != "HEAD") || op == "blobs/uploads"
@@ -123,7 +128,7 @@ func ServeHelmOCI(c *gin.Context, db *bun.DB) {
 		}
 		_, editor := viewer.editorIDs[app.ID]
 		permissions := appViewerPermissions(app, viewer.id, viewer.role, viewer.hasViewer, editor)
-		appWrite := viewer.hasViewer && permissions != nil && permissions.CanEdit
+		appWrite := viewer.hasViewer && viewer.canPush() && permissions != nil && permissions.CanEdit
 		if store.repository == "" {
 			canWrite = appWrite
 		}
@@ -141,7 +146,7 @@ func ServeHelmOCI(c *gin.Context, db *bun.DB) {
 	registry := helmoci.Registry{Store: store, Root: filepath.Join(config.Config.DataPath, "oci-staging"), MaxBytes: int64(settings.MaxUploadMB) * 1024 * 1024, StagingAccess: canWrite, StagingScope: scope}
 	registry.ServeHTTP(c.Writer, c.Request)
 	if c.Request.Method == "PUT" && op == "manifests" && c.Writer.Status() == http.StatusCreated {
-		audit.WriteAudit(c.Request.Context(), db, viewer.id.String(), "app.helm.push", "pushed OCI Helm chart "+repo)
+		audit.WriteAudit(c.Request.Context(), db, viewer.auditActor(), "app.helm.push", "pushed OCI Helm chart "+repo)
 	}
 }
 
@@ -156,6 +161,10 @@ type helmOCIStore struct {
 func registryChartManager(viewer helmViewer, ownerID, spaceID uuid.UUID) bool {
 	if !viewer.hasViewer {
 		return false
+	}
+	if viewer.serviceAccount != nil {
+		// Service accounts only act inside their own Space.
+		return spaceID != uuid.Nil && spaceID == viewer.serviceAccount.SpaceID
 	}
 	if viewer.role == "admin" {
 		return true
@@ -182,7 +191,18 @@ func (s *helmOCIStore) versions(ctx context.Context) ([]models.HelmChartVersion,
 		return nil, err
 	}
 	if chart.RegistrySpaceID != uuid.Nil && s.viewer != nil && !registryChartManager(*s.viewer, chart.RegistryOwnerID, chart.RegistrySpaceID) {
-		return nil, helmoci.ErrNotFound
+		var app *models.Apps
+		if chart.AppID != "" {
+			var loaded models.Apps
+			if err := s.db.NewSelect().Model(&loaded).Where("id = ?", chart.AppID).Scan(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			} else if err == nil {
+				app = &loaded
+			}
+		}
+		if !s.viewer.canReadSpaceChart(chart, app) {
+			return nil, helmoci.ErrNotFound
+		}
 	}
 	var versions []models.HelmChartVersion
 	if err := s.db.NewSelect().Model(&versions).Where("chart_id = ? AND oci_manifest IS NOT NULL", chart.ID).Scan(ctx); err != nil {

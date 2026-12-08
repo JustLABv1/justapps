@@ -12,7 +12,7 @@ Keep the first layer in environment variables, Kubernetes Secrets, or a secret m
 
 ## Backend configuration file
 
-The backend reads `/etc/justapps/config.yaml` in container deployments. From source, pass `--config services/backend/config/config.yaml` or another explicit path.
+The backend reads `/etc/justapps/config.yaml` in container deployments if it exists; otherwise it starts from environment variables and defaults alone. From source, pass `--config services/backend/config/config.yaml` or another explicit path — a path passed with `--config` must exist.
 
 ```yaml
 log_level: info # debug | info | warn | error
@@ -100,7 +100,7 @@ When the frontend and API use different origins, add the exact frontend origin t
 
 ## Configuration precedence
 
-- Compose mounts `deploy/compose/backend.config.yaml` and injects deployment-specific values through environment variables.
+- Compose configures the backend through environment variables only; no config file is mounted by default.
 - Helm renders the backend ConfigMap from `values.yaml` and injects secrets using the configured Secret references.
 - Environment variables override values read from the backend YAML file.
 - Platform settings are stored in PostgreSQL and are changed through `PUT /api/v1/settings` by admins.
