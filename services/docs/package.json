@@ -14,7 +14,7 @@
   "dependencies": {
     "@types/mdx": "^2.0.14",
     "fumadocs-core": "^16.19.11",
-    "fumadocs-mdx": "^15.6.6",
+    "fumadocs-mdx": "^16.1.1",
     "fumadocs-ui": "^16.19.11",
     "next": "16.5.0",
     "react": "19.3.1",
