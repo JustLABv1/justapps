@@ -13,21 +13,21 @@
   },
   "dependencies": {
     "@types/mdx": "^2.0.14",
-    "fumadocs-core": "^16.19.11",
+    "fumadocs-core": "^16.20.3",
     "fumadocs-mdx": "^15.6.6",
-    "fumadocs-ui": "^16.19.11",
-    "next": "16.5.0",
+    "fumadocs-ui": "^16.20.3",
+    "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.5.0",
-    "eslint-config-prettier": "^10.1.9",
+    "eslint-config-next": "16.5.1",
+    "eslint-config-prettier": "^10.2.0",
     "prettier": "^3.10.2",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3"
