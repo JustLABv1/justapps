@@ -15,7 +15,7 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource-variable/inter':
-        specifier: ^5.3.1
+        specifier: ^5.3.2
         version: 5.3.2
       clsx:
         specifier: ^2.1.1
