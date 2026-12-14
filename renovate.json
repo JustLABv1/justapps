@@ -61,6 +61,25 @@
       "groupName": "go indirect dependencies",
       "schedule": ["before 6am on monday"],
       "minimumReleaseAge": "2 days"
+    },
+    {
+      "description": "Automatically merge tested patch, minor, and digest updates",
+      "matchUpdateTypes": [
+        "patch",
+        "minor",
+        "digest"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "Keep major updates separate and require manual merging",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": null,
+      "automerge": false
     }
   ],
 
