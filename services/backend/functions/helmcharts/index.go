@@ -8,7 +8,7 @@ import (
 	"justapps-backend/pkg/models"
 
 	"github.com/Masterminds/semver/v3"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // ChartWithVersions is a chart and its versions, as the index needs them.
