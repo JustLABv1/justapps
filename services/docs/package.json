@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@types/mdx": "^2.0.14",
-    "fumadocs-core": "^16.20.4",
+    "fumadocs-core": "^17.0.1",
     "fumadocs-mdx": "^15.6.6",
     "fumadocs-ui": "^16.20.4",
     "next": "16.5.1",
